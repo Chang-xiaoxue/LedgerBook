@@ -112,6 +112,10 @@ struct Index {
     router.pushUrl({ url: 'pages/Stats' });
   }
 
+  goSearch(): void {
+    router.pushUrl({ url: 'pages/Search' });
+  }
+
   goBudget(): void {
     router.pushUrl({
       url: 'pages/Budget',
@@ -190,37 +194,46 @@ struct Index {
   @Builder
   monthBar() {
     Row() {
-      Text('‹')
-        .fontSize(26)
-        .fontColor(COLOR_TEXT)
-        .padding({ left: 10, right: 10 })
+      Text('搜索')
+        .fontSize(12)
+        .fontColor(COLOR_PRIMARY)
+        .padding({ left: 12, right: 12, top: 6, bottom: 6 })
         .onClick(() => {
-          this.changeMonth(-1);
+          this.goSearch();
         })
       Blank()
-      Text(DateUtil.monthLabel(this.monthOffset))
-        .fontSize(16)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(COLOR_TEXT)
+      Row({ space: 2 }) {
+        Text('‹')
+          .fontSize(24)
+          .fontColor(COLOR_TEXT)
+          .padding({ left: 8, right: 8 })
+          .onClick(() => {
+            this.changeMonth(-1);
+          })
+        Text(DateUtil.monthLabel(this.monthOffset))
+          .fontSize(16)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(COLOR_TEXT)
+        Text('›')
+          .fontSize(24)
+          .fontColor(COLOR_TEXT)
+          .padding({ left: 8, right: 8 })
+          .onClick(() => {
+            this.changeMonth(1);
+          })
+      }
       Blank()
-      Text('›')
-        .fontSize(26)
-        .fontColor(COLOR_TEXT)
-        .padding({ left: 10, right: 4 })
-        .onClick(() => {
-          this.changeMonth(1);
-        })
       Text('统计')
         .fontSize(12)
         .fontColor(COLOR_PRIMARY)
-        .padding({ left: 6, right: 2 })
+        .padding({ left: 12, right: 12, top: 6, bottom: 6 })
         .onClick(() => {
           this.goStats();
         })
     }
     .width('100%')
     .height(56)
-    .padding({ left: 16, right: 16 })
+    .padding({ left: 4, right: 4 })
   }
 
   @Builder

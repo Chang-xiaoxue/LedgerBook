@@ -3,6 +3,7 @@
     "pages/Index",
     "pages/AddBill",
     "pages/Stats",
-    "pages/Budget"
+    "pages/Budget",
+    "pages/Search"
   ]
 }
