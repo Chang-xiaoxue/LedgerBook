@@ -1,0 +1,351 @@
+import { promptAction, router } from '@kit.ArkUI';
+import { common } from '@kit.AbilityKit';
+import {
+  BillItem,
+  DayGroup,
+  MonthSummary,
+  DateUtil,
+  Money,
+  TYPE_EXPENSE,
+  COLOR_PRIMARY,
+  COLOR_TEXT,
+  COLOR_SUB,
+  COLOR_BG,
+  COLOR_CARD,
+  COLOR_DANGER,
+  COLOR_INCOME
+} from '../model/LedgerModel';
+import { LedgerDb } from '../db/LedgerDb';
+
+@Entry
+@Component
+struct Index {
+  /** 相对当前月份的偏移：0 本月，-1 上月 */
+  @State monthOffset: number = 0;
+  @State groups: DayGroup[] = [];
+  @State summary: MonthSummary = { expense: 0, income: 0, balance: 0 };
+  @State loaded: boolean = false;
+
+  aboutToAppear(): void {
+    this.loadData();
+  }
+
+  onPageShow(): void {
+    // 从记账页返回时刷新
+    this.loadData();
+  }
+
+  async loadData(): Promise<void> {
+    try {
+      const context = getContext(this) as common.UIAbilityContext;
+      const start: number = DateUtil.monthStart(this.monthOffset);
+      const end: number = DateUtil.monthEnd(this.monthOffset);
+      const bills: BillItem[] = await LedgerDb.queryBills(context, start, end);
+      this.summary = await LedgerDb.queryMonthSummary(context, start, end);
+      this.groups = this.groupBills(bills);
+    } catch (err) {
+      promptAction.showToast({ message: '数据加载失败' });
+    }
+    this.loaded = true;
+  }
+
+  /** 按日分组，并算出每天的小计 */
+  groupBills(bills: BillItem[]): DayGroup[] {
+    const groups: DayGroup[] = [];
+    let lastKey: string = '';
+    for (let i = 0; i < bills.length; i++) {
+      const bill: BillItem = bills[i];
+      const key: string = DateUtil.dayKey(bill.date);
+      if (i === 0 || key !== lastKey) {
+        const group: DayGroup = {
+          key: key,
+          dateLabel: DateUtil.dayLabel(bill.date),
+          totalText: '',
+          items: []
+        };
+        groups.push(group);
+        lastKey = key;
+      }
+      groups[groups.length - 1].items.push(bill);
+    }
+    for (let i = 0; i < groups.length; i++) {
+      groups[i].totalText = this.dayTotalText(groups[i].items);
+    }
+    return groups;
+  }
+
+  dayTotalText(items: BillItem[]): string {
+    let net: number = 0;
+    for (let i = 0; i < items.length; i++) {
+      net += items[i].type === TYPE_EXPENSE ? -items[i].amount : items[i].amount;
+    }
+    return `合计 ${Money.signed(net)}`;
+  }
+
+  changeMonth(delta: number): void {
+    this.monthOffset += delta;
+    this.loadData();
+  }
+
+  goAddBill(): void {
+    router.pushUrl({ url: 'pages/AddBill' });
+  }
+
+  confirmDelete(item: BillItem): void {
+    AlertDialog.show({
+      title: '删除账单',
+      message: `确定删除「${item.categoryName} ${Money.format(item.amount)}」这笔记录吗？`,
+      autoCancel: true,
+      primaryButton: {
+        value: '取消',
+        action: () => {
+        }
+      },
+      secondaryButton: {
+        value: '删除',
+        fontColor: COLOR_DANGER,
+        action: () => {
+          this.removeBill(item);
+        }
+      }
+    });
+  }
+
+  async removeBill(item: BillItem): Promise<void> {
+    try {
+      const context = getContext(this) as common.UIAbilityContext;
+      await LedgerDb.deleteBill(context, item.id);
+      await this.loadData();
+      promptAction.showToast({ message: '已删除' });
+    } catch (err) {
+      promptAction.showToast({ message: '删除失败' });
+    }
+  }
+
+  @Builder
+  monthBar() {
+    Row() {
+      Text('‹')
+        .fontSize(26)
+        .fontColor(COLOR_TEXT)
+        .padding({ left: 10, right: 10 })
+        .onClick(() => {
+          this.changeMonth(-1);
+        })
+      Blank()
+      Text(DateUtil.monthLabel(this.monthOffset))
+        .fontSize(16)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(COLOR_TEXT)
+      Blank()
+      Text('›')
+        .fontSize(26)
+        .fontColor(COLOR_TEXT)
+        .padding({ left: 10, right: 10 })
+        .onClick(() => {
+          this.changeMonth(1);
+        })
+    }
+    .width('100%')
+    .height(56)
+    .padding({ left: 16, right: 16 })
+  }
+
+  @Builder
+  summaryCard() {
+    Column({ space: 14 }) {
+      Column({ space: 2 }) {
+        Text('本月支出')
+          .fontSize(12)
+          .fontColor('#FFFFFFCC')
+        Row({ space: 3 }) {
+          Text('¥')
+            .fontSize(16)
+            .fontColor(Color.White)
+            .margin({ top: 8 })
+          Text(Money.format(this.summary.expense))
+            .fontSize(32)
+            .fontWeight(FontWeight.Bold)
+            .fontColor(Color.White)
+        }
+        .alignItems(VerticalAlign.Top)
+      }
+      .alignItems(HorizontalAlign.Start)
+      .width('100%')
+
+      Row() {
+        Column({ space: 2 }) {
+          Text('本月收入')
+            .fontSize(11)
+            .fontColor('#FFFFFFB3')
+          Text(`¥${Money.format(this.summary.income)}`)
+            .fontSize(14)
+            .fontColor(Color.White)
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+
+        Column({ space: 2 }) {
+          Text('本月结余')
+            .fontSize(11)
+            .fontColor('#FFFFFFB3')
+          Text(`¥${Money.format(this.summary.balance)}`)
+            .fontSize(14)
+            .fontColor(Color.White)
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .padding(18)
+    .borderRadius(16)
+    .backgroundColor(COLOR_PRIMARY)
+  }
+
+  @Builder
+  dayHeader(group: DayGroup) {
+    Row() {
+      Text(group.dateLabel)
+        .fontSize(12)
+        .fontColor(COLOR_SUB)
+      Blank()
+      Text(group.totalText)
+        .fontSize(12)
+        .fontColor(COLOR_SUB)
+    }
+    .width('100%')
+    .padding({ top: 14, bottom: 6 })
+    .backgroundColor(COLOR_CARD)
+  }
+
+  @Builder
+  billRow(item: BillItem) {
+    Row({ space: 12 }) {
+      Text(item.icon)
+        .fontSize(19)
+        .width(40)
+        .height(40)
+        .textAlign(TextAlign.Center)
+        .backgroundColor('#F2F4F8')
+        .borderRadius(20)
+
+      Column({ space: 3 }) {
+        Text(item.categoryName)
+          .fontSize(15)
+          .fontColor(COLOR_TEXT)
+          .fontWeight(FontWeight.Medium)
+        Text(item.remark.length > 0 ? item.remark : item.accountName)
+          .fontSize(11)
+          .fontColor(COLOR_SUB)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Text(`${item.type === TYPE_EXPENSE ? '-' : '+'}${Money.format(item.amount)}`)
+        .fontSize(16)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(item.type === TYPE_EXPENSE ? COLOR_TEXT : COLOR_INCOME)
+    }
+    .width('100%')
+    .padding({ top: 12, bottom: 12 })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
+  deleteAction(item: BillItem) {
+    Row() {
+      Text('删除')
+        .fontSize(14)
+        .fontColor(Color.White)
+    }
+    .width(76)
+    .height('100%')
+    .justifyContent(FlexAlign.Center)
+    .backgroundColor(COLOR_DANGER)
+    .onClick(() => {
+      this.confirmDelete(item);
+    })
+  }
+
+  @Builder
+  billList() {
+    List({ space: 0 }) {
+      ForEach(this.groups, (group: DayGroup) => {
+        ListItemGroup({ header: this.dayHeader(group) }) {
+          ForEach(group.items, (item: BillItem) => {
+            ListItem() {
+              this.billRow(item)
+            }
+            .swipeAction({ end: this.deleteAction(item) })
+          }, (item: BillItem) => `${item.id}`)
+        }
+      }, (group: DayGroup) => group.key)
+    }
+    .layoutWeight(1)
+    .width('100%')
+    .backgroundColor(COLOR_CARD)
+    .borderRadius(16)
+    .padding({ left: 14, right: 14 })
+    .scrollBar(BarState.Off)
+    .divider({ strokeWidth: 0.5, color: '#EEF0F3', startMargin: 56 })
+  }
+
+  @Builder
+  emptyView() {
+    Column({ space: 10 }) {
+      Text('📝')
+        .fontSize(42)
+      Text('这个月还没有记录')
+        .fontSize(15)
+        .fontColor(COLOR_TEXT)
+      Text('点右下角的 + 记下第一笔')
+        .fontSize(12)
+        .fontColor(COLOR_SUB)
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .justifyContent(FlexAlign.Center)
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.BottomEnd }) {
+      Column() {
+        this.monthBar()
+        Column({ space: 12 }) {
+          this.summaryCard()
+          if (this.groups.length === 0) {
+            this.emptyView()
+          } else {
+            this.billList()
+          }
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .padding({ left: 16, right: 16, bottom: 16 })
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor(COLOR_BG)
+
+      Button({ type: ButtonType.Circle }) {
+        Text('＋')
+          .fontSize(28)
+          .fontColor(Color.White)
+      }
+      .width(56)
+      .height(56)
+      .backgroundColor(COLOR_PRIMARY)
+      .margin({ right: 20, bottom: 28 })
+      .shadow({ radius: 12, color: '#33000000', offsetY: 4 })
+      .onClick(() => {
+        this.goAddBill();
+      })
+    }
+    .width('100%')
+    .height('100%')
+  }
+}
