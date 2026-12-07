@@ -7,6 +7,7 @@ import {
   AccountSeed,
   BillDraft,
   BillItem,
+  BudgetRow,
   CategoryItem,
   CategorySeed,
   CategoryShare,
@@ -71,6 +72,8 @@ export class LedgerDb {
   private static memoryNextId: number = 1;
   /** 内存模式下用于落盘的 JSON 文件路径（预览器专用，真机不会走到） */
   private static memoryFile: string | undefined = undefined;
+  private static budgetFile: string | undefined = undefined;
+  private static memoryBudgets: BudgetRow[] = [];
   private static diskLoaded: boolean = false;
 
   private static async getStore(context: common.Context): Promise<relationalStore.RdbStore> {
@@ -116,35 +119,68 @@ export class LedgerDb {
     if (context === undefined) {
       return;
     }
+    LedgerDb.memoryFile = `${context.filesDir}/preview_bills.json`;
+    LedgerDb.budgetFile = `${context.filesDir}/preview_budget.json`;
+
+    const billText: string | undefined = LedgerDb.readText(LedgerDb.memoryFile);
+    if (billText !== undefined) {
+      try {
+        const list: BillItem[] = JSON.parse(billText) as BillItem[];
+        if (list.length > 0) {
+          LedgerDb.memoryBills = list;
+          let maxId: number = 0;
+          for (let i = 0; i < list.length; i++) {
+            if (list[i].id > maxId) {
+              maxId = list[i].id;
+            }
+          }
+          LedgerDb.memoryNextId = maxId + 1;
+        }
+        console.info(`[LedgerBook] preview storage loaded bills=${list.length}`);
+      } catch (err) {
+        console.error(`[LedgerBook] preview bills parse failed: ${(err as Error).message}`);
+      }
+    }
+
+    const budgetText: string | undefined = LedgerDb.readText(LedgerDb.budgetFile);
+    if (budgetText !== undefined) {
+      try {
+        const rows: BudgetRow[] = JSON.parse(budgetText) as BudgetRow[];
+        LedgerDb.memoryBudgets = rows;
+        console.info(`[LedgerBook] preview storage loaded budgets=${rows.length}`);
+      } catch (err) {
+        console.error(`[LedgerBook] preview budget parse failed: ${(err as Error).message}`);
+      }
+    }
+  }
+
+  private static readText(path: string): string | undefined {
     try {
-      const path: string = `${context.filesDir}/preview_bills.json`;
-      LedgerDb.memoryFile = path;
       if (!fs.accessSync(path)) {
-        return;
+        return undefined;
       }
       const stat: fs.Stat = fs.statSync(path);
       if (stat.size <= 0) {
-        return;
+        return undefined;
       }
       const file: fs.File = fs.openSync(path, fs.OpenMode.READ_ONLY);
       const buffer: ArrayBuffer = new ArrayBuffer(stat.size);
       fs.readSync(file.fd, buffer);
       fs.closeSync(file);
-      const text: string = util.TextDecoder.create('utf-8').decodeToString(new Uint8Array(buffer));
-      const list: BillItem[] = JSON.parse(text) as BillItem[];
-      if (list.length > 0) {
-        LedgerDb.memoryBills = list;
-        let maxId: number = 0;
-        for (let i = 0; i < list.length; i++) {
-          if (list[i].id > maxId) {
-            maxId = list[i].id;
-          }
-        }
-        LedgerDb.memoryNextId = maxId + 1;
-      }
-      console.info(`[LedgerBook] preview storage loaded bills=${list.length}`);
+      return util.TextDecoder.create('utf-8').decodeToString(new Uint8Array(buffer));
     } catch (err) {
-      console.error(`[LedgerBook] preview storage load failed: ${(err as Error).message}`);
+      console.error(`[LedgerBook] read ${path} failed: ${(err as Error).message}`);
+      return undefined;
+    }
+  }
+
+  private static writeText(path: string, text: string): void {
+    try {
+      const file: fs.File = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      fs.writeSync(file.fd, text);
+      fs.closeSync(file);
+    } catch (err) {
+      console.error(`[LedgerBook] write ${path} failed: ${(err as Error).message}`);
     }
   }
 
@@ -154,14 +190,64 @@ export class LedgerDb {
     if (path === undefined) {
       return;
     }
-    try {
-      const text: string = JSON.stringify(LedgerDb.memoryBills);
-      const file: fs.File = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
-      fs.writeSync(file.fd, text);
-      fs.closeSync(file);
-      console.info(`[LedgerBook] preview storage saved bills=${LedgerDb.memoryBills.length}`);
-    } catch (err) {
-      console.error(`[LedgerBook] preview storage save failed: ${(err as Error).message}`);
+    LedgerDb.writeText(path, JSON.stringify(LedgerDb.memoryBills));
+    console.info(`[LedgerBook] preview storage saved bills=${LedgerDb.memoryBills.length}`);
+  }
+
+  private static persistBudgets(): void {
+    const path: string | undefined = LedgerDb.budgetFile;
+    if (path === undefined) {
+      return;
+    }
+    LedgerDb.writeText(path, JSON.stringify(LedgerDb.memoryBudgets));
+  }
+
+  /** 查询某个月的预算金额，未设置返回 0 */
+  static async queryBudget(context: common.Context | undefined, month: string): Promise<number> {
+    const store: relationalStore.RdbStore | undefined = await LedgerDb.storeOrMemory(context);
+    if (store === undefined) {
+      for (let i = 0; i < LedgerDb.memoryBudgets.length; i++) {
+        if (LedgerDb.memoryBudgets[i].month === month) {
+          return LedgerDb.memoryBudgets[i].amount;
+        }
+      }
+      return 0;
+    }
+    const resultSet: relationalStore.ResultSet =
+      await store.querySql('SELECT amount FROM t_budget WHERE month = ? AND category_id = 0 LIMIT 1', [month]);
+    let amount: number = 0;
+    if (resultSet.goToFirstRow()) {
+      amount = resultSet.getDouble(resultSet.getColumnIndex('amount'));
+    }
+    resultSet.close();
+    return amount;
+  }
+
+  /** 保存月度预算；金额为 0 表示清除 */
+  static async saveBudget(context: common.Context | undefined, month: string, amount: number): Promise<void> {
+    const store: relationalStore.RdbStore | undefined = await LedgerDb.storeOrMemory(context);
+    if (store === undefined) {
+      const remain: BudgetRow[] = [];
+      for (let i = 0; i < LedgerDb.memoryBudgets.length; i++) {
+        if (LedgerDb.memoryBudgets[i].month !== month) {
+          remain.push(LedgerDb.memoryBudgets[i]);
+        }
+      }
+      if (amount > 0) {
+        remain.push({ month: month, amount: amount });
+      }
+      LedgerDb.memoryBudgets = remain;
+      LedgerDb.persistBudgets();
+      return;
+    }
+    await store.executeSql('DELETE FROM t_budget WHERE month = ? AND category_id = 0', [month]);
+    if (amount > 0) {
+      const values: relationalStore.ValuesBucket = {
+        'month': month,
+        'category_id': 0,
+        'amount': amount
+      };
+      await store.insert('t_budget', values);
     }
   }
 

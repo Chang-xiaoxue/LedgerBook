@@ -64,6 +64,12 @@ export interface CategoryShare {
   amount: number;
 }
 
+/** 月度预算（categoryId 为 0 表示整月总预算） */
+export interface BudgetRow {
+  month: string;
+  amount: number;
+}
+
 /** 环形图配色，按占比从大到小依次取用 */
 export const RING_COLORS: string[] = [
   '#3B6EF6', '#F2994A', '#27AE60', '#9B51E0', '#EB5757',

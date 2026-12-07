@@ -2,6 +2,7 @@
   "src": [
     "pages/Index",
     "pages/AddBill",
-    "pages/Stats"
+    "pages/Stats",
+    "pages/Budget"
   ]
 }

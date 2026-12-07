@@ -24,6 +24,7 @@ struct Index {
   @State monthOffset: number = 0;
   @State groups: DayGroup[] = [];
   @State summary: MonthSummary = { expense: 0, income: 0, balance: 0 };
+  @State budget: number = 0;
   @State loaded: boolean = false;
 
   aboutToAppear(): void {
@@ -52,8 +53,13 @@ struct Index {
       const bills: BillItem[] = await LedgerDb.queryBills(context, start, end);
       this.summary = await LedgerDb.queryMonthSummary(context, start, end);
       this.groups = this.groupBills(bills);
+      try {
+        this.budget = await LedgerDb.queryBudget(context, DateUtil.monthKey(start));
+      } catch (err) {
+        this.budget = 0;
+      }
       console.info(`[LedgerBook] home bills=${bills.length} groups=${this.groups.length} ` +
-        `expense=${this.summary.expense}`);
+        `expense=${this.summary.expense} budget=${this.budget}`);
     } catch (err) {
       promptAction.showToast({ message: '数据加载失败' });
     }
@@ -104,6 +110,34 @@ struct Index {
 
   goStats(): void {
     router.pushUrl({ url: 'pages/Stats' });
+  }
+
+  goBudget(): void {
+    router.pushUrl({
+      url: 'pages/Budget',
+      params: {
+        month: DateUtil.monthKey(DateUtil.monthStart(this.monthOffset)),
+        amount: this.budget,
+        label: DateUtil.monthLabel(this.monthOffset)
+      }
+    });
+  }
+
+  /** 预算使用百分比，进度条最多到 100 */
+  budgetPercent(): number {
+    if (this.budget <= 0) {
+      return 0;
+    }
+    return Math.min(100, this.summary.expense / this.budget * 100);
+  }
+
+  /** 超支时返回负的剩余额度文案 */
+  budgetLeftText(): string {
+    const left: number = this.budget - this.summary.expense;
+    if (left >= 0) {
+      return `剩余 ¥${Money.format(left)}`;
+    }
+    return `超支 ¥${Money.format(-left)}`;
   }
 
   /** 带上原账单字段进入编辑，编辑页不再多查一次库 */
@@ -243,6 +277,56 @@ struct Index {
   }
 
   @Builder
+  budgetCard() {
+    Column({ space: 8 }) {
+      Row() {
+        Text('本月预算')
+          .fontSize(13)
+          .fontColor(COLOR_TEXT)
+        Blank()
+        Text(this.budget > 0 ? `¥${Money.format(this.budget)}` : '未设置')
+          .fontSize(13)
+          .fontColor(this.budget > 0 ? COLOR_TEXT : COLOR_SUB)
+        Button(this.budget > 0 ? '调整' : '设置')
+          .fontSize(12)
+          .fontColor(COLOR_PRIMARY)
+          .backgroundColor('#EEF3FF')
+          .height(26)
+          .width(48)
+          .padding({ left: 0, right: 0 })
+          .borderRadius(13)
+          .margin({ left: 8 })
+          .onClick(() => {
+            this.goBudget();
+          })
+      }
+      .width('100%')
+
+      if (this.budget > 0) {
+        Progress({ value: this.budgetPercent(), total: 100, type: ProgressType.Linear })
+          .width('100%')
+          .height(8)
+          .color(this.summary.expense > this.budget ? COLOR_DANGER : COLOR_PRIMARY)
+          .backgroundColor('#EEF0F3')
+        Row() {
+          Text(`已用 ¥${Money.format(this.summary.expense)}`)
+            .fontSize(11)
+            .fontColor(COLOR_SUB)
+          Blank()
+          Text(this.budgetLeftText())
+            .fontSize(11)
+            .fontColor(this.summary.expense > this.budget ? COLOR_DANGER : COLOR_SUB)
+        }
+        .width('100%')
+      }
+    }
+    .width('100%')
+    .padding(14)
+    .backgroundColor(COLOR_CARD)
+    .borderRadius(16)
+  }
+
+  @Builder
   dayHeader(group: DayGroup) {
     Row() {
       Text(group.dateLabel)
@@ -371,6 +455,7 @@ struct Index {
         this.monthBar()
         Column({ space: 12 }) {
           this.summaryCard()
+          this.budgetCard()
           if (this.groups.length === 0) {
             this.emptyView()
           } else {
