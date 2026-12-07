@@ -55,6 +55,20 @@ export interface AccountItem {
   name: string;
 }
 
+/** 统计页：某分类在一段时间内的支出合计 */
+export interface CategoryShare {
+  categoryId: number;
+  name: string;
+  icon: string;
+  amount: number;
+}
+
+/** 环形图配色，按占比从大到小依次取用 */
+export const RING_COLORS: string[] = [
+  '#3B6EF6', '#F2994A', '#27AE60', '#9B51E0', '#EB5757',
+  '#2D9CDB', '#F2C94C', '#56CCF2', '#BDBDBD'
+];
+
 /** 预置分类，首次建库时写入 */
 export interface CategorySeed {
   name: string;
@@ -83,6 +97,12 @@ export interface AccountSeed {
   name: string;
   icon: string;
 }
+
+/** 常用金额：预览器里没有输入法，点一下即可填好金额 */
+export const QUICK_AMOUNTS: number[] = [10, 20, 50, 100, 200];
+
+/** 常用备注：点选即填入，再点取消 */
+export const QUICK_REMARKS: string[] = ['早餐', '午饭', '晚饭', '地铁', '打车', '超市', '奶茶', '房租'];
 
 export const ACCOUNT_SEEDS: AccountSeed[] = [
   { name: '现金', icon: '💵' },

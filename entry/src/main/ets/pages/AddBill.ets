@@ -5,6 +5,10 @@ import {
   BillDraft,
   CategoryItem,
   DateUtil,
+  ACCOUNT_SEEDS,
+  CATEGORY_SEEDS,
+  QUICK_AMOUNTS,
+  QUICK_REMARKS,
   TYPE_EXPENSE,
   TYPE_INCOME,
   COLOR_PRIMARY,
@@ -29,29 +33,78 @@ struct AddBill {
   @State submitting: boolean = false;
 
   aboutToAppear(): void {
+    console.info('[LedgerBook] add page appear');
+    // 先用预置数据把分类/账户铺出来，保证任何时候都有可点的选项，
+    // 数据库可用时再异步刷新覆盖，界面不依赖数据库是否就绪
+    this.applySeedCategories();
+    this.applySeedAccounts();
     this.loadCategories();
     this.loadAccounts();
   }
 
+  /** 用预置分类填充当前收支类型的可选项 */
+  applySeedCategories(): void {
+    const list: CategoryItem[] = [];
+    for (let i = 0; i < CATEGORY_SEEDS.length; i++) {
+      if (CATEGORY_SEEDS[i].type === this.billType) {
+        list.push({ id: i + 1, name: CATEGORY_SEEDS[i].name, icon: CATEGORY_SEEDS[i].icon });
+      }
+    }
+    this.categories = list;
+    if (this.categoryId < 0 && list.length > 0) {
+      this.categoryId = list[0].id;
+    }
+    console.info(`[LedgerBook] seed categories=${list.length} categoryId=${this.categoryId}`);
+  }
+
+  applySeedAccounts(): void {
+    const list: AccountItem[] = [];
+    for (let i = 0; i < ACCOUNT_SEEDS.length; i++) {
+      list.push({ id: i + 1, name: ACCOUNT_SEEDS[i].name });
+    }
+    this.accounts = list;
+    if (this.accountId < 0 && list.length > 0) {
+      this.accountId = list[0].id;
+    }
+  }
+
+  /** 预览器里可能拿不到 AbilityContext，此时数据层会自动走内存模式 */
+  obtainContext(): common.UIAbilityContext | undefined {
+    try {
+      return getContext(this) as common.UIAbilityContext;
+    } catch (err) {
+      return undefined;
+    }
+  }
+
   async loadCategories(): Promise<void> {
     try {
-      const context = getContext(this) as common.UIAbilityContext;
-      this.categories = await LedgerDb.queryCategories(context, this.billType);
-      this.categoryId = this.categories.length > 0 ? this.categories[0].id : -1;
+      const context = this.obtainContext();
+      const list: CategoryItem[] = await LedgerDb.queryCategories(context, this.billType);
+      console.info(`[LedgerBook] db categories=${list.length}`);
+      if (list.length > 0) {
+        this.categories = list;
+        if (this.categoryId < 0) {
+          this.categoryId = list[0].id;
+        }
+      }
     } catch (err) {
-      promptAction.showToast({ message: '分类加载失败' });
+      // 已用预置数据兜底，这里不再打扰用户
     }
   }
 
   async loadAccounts(): Promise<void> {
     try {
-      const context = getContext(this) as common.UIAbilityContext;
-      this.accounts = await LedgerDb.queryAccounts(context);
-      if (this.accountId < 0 && this.accounts.length > 0) {
-        this.accountId = this.accounts[0].id;
+      const context = this.obtainContext();
+      const list: AccountItem[] = await LedgerDb.queryAccounts(context);
+      if (list.length > 0) {
+        this.accounts = list;
+        if (this.accountId < 0) {
+          this.accountId = list[0].id;
+        }
       }
     } catch (err) {
-      promptAction.showToast({ message: '账户加载失败' });
+      // 已用预置数据兜底，这里不再打扰用户
     }
   }
 
@@ -61,7 +114,41 @@ struct AddBill {
     }
     this.billType = type;
     this.categoryId = -1;
+    this.applySeedCategories();
     this.loadCategories();
+  }
+
+  /** 按固定列数切行，避免 Flex 换行在预览器里高度塌陷导致点不到 */
+  chunkCategories(list: CategoryItem[], size: number): CategoryItem[][] {
+    const rows: CategoryItem[][] = [];
+    let row: CategoryItem[] = [];
+    for (let i = 0; i < list.length; i++) {
+      row.push(list[i]);
+      if (row.length === size) {
+        rows.push(row);
+        row = [];
+      }
+    }
+    if (row.length > 0) {
+      rows.push(row);
+    }
+    return rows;
+  }
+
+  chunkStrings(list: string[], size: number): string[][] {
+    const rows: string[][] = [];
+    let row: string[] = [];
+    for (let i = 0; i < list.length; i++) {
+      row.push(list[i]);
+      if (row.length === size) {
+        rows.push(row);
+        row = [];
+      }
+    }
+    if (row.length > 0) {
+      rows.push(row);
+    }
+    return rows;
   }
 
   pickDate(): void {
@@ -80,6 +167,7 @@ struct AddBill {
       return;
     }
     const amount: number = Number(this.amountText);
+    console.info(`[LedgerBook] save hit amount=${this.amountText} categoryId=${this.categoryId} accountId=${this.accountId}`);
     if (isNaN(amount) || amount <= 0) {
       promptAction.showToast({ message: '请输入大于 0 的金额' });
       return;
@@ -94,7 +182,7 @@ struct AddBill {
     }
     this.submitting = true;
     try {
-      const context = getContext(this) as common.UIAbilityContext;
+      const context = this.obtainContext();
       const draft: BillDraft = {
         amount: amount,
         type: this.billType,
@@ -211,6 +299,81 @@ struct AddBill {
     })
   }
 
+  /** 常用金额，点一下直接填入（预览器无输入法时也能记账） */
+  @Builder
+  quickAmounts() {
+    Row({ space: 8 }) {
+      ForEach(QUICK_AMOUNTS, (value: number) => {
+        Button(`${value}`, { type: ButtonType.Normal })
+          .fontSize(13)
+          .fontColor('#4A5160')
+          .height(32)
+          .padding({ left: 14, right: 14 })
+          .backgroundColor('#F2F4F8')
+          .borderRadius(16)
+          .stateEffect(true)
+          .onClick(() => {
+            this.amountText = `${value}`;
+          })
+      }, (value: number) => `${value}`)
+    }
+    .width('100%')
+    .margin({ top: 10 })
+  }
+
+  /** 常用备注，点选填入，再点取消 */
+  @Builder
+  quickRemarks() {
+    Column({ space: 8 }) {
+      ForEach(this.chunkStrings(QUICK_REMARKS, 4), (row: string[], rowIndex: number) => {
+        Row({ space: 8 }) {
+          ForEach(row, (tag: string) => {
+            Button(tag, { type: ButtonType.Normal })
+              .fontSize(12)
+              .fontColor(this.remark === tag ? Color.White : COLOR_SUB)
+              .height(28)
+              .padding({ left: 12, right: 12 })
+              .borderRadius(14)
+              .backgroundColor(this.remark === tag ? COLOR_PRIMARY : '#F2F4F8')
+              .stateEffect(true)
+              .onClick(() => {
+                this.remark = this.remark === tag ? '' : tag;
+              })
+          }, (tag: string) => tag)
+        }
+        .width('100%')
+      }, (row: string[], rowIndex: number) => `remark-row-${rowIndex}`)
+    }
+    .width('100%')
+    .margin({ top: 8 })
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  /** 当前选中的分类名，用于确认点击是否真的生效 */
+  selectedCategoryName(): string {
+    for (let i = 0; i < this.categories.length; i++) {
+      if (this.categories[i].id === this.categoryId) {
+        return this.categories[i].name;
+      }
+    }
+    return this.categories.length === 0 ? '无数据' : '未选择';
+  }
+
+  @Builder
+  categoryHeader() {
+    Row() {
+      Text('分类')
+        .fontSize(12)
+        .fontColor(COLOR_SUB)
+      Blank()
+      Text(`已选 ${this.selectedCategoryName()}`)
+        .fontSize(12)
+        .fontColor(COLOR_PRIMARY)
+    }
+    .width('100%')
+    .margin({ top: 18, bottom: 8 })
+  }
+
   @Builder
   sectionTitle(title: string) {
     Text(title)
@@ -221,41 +384,58 @@ struct AddBill {
 
   @Builder
   categoryGrid() {
-    Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.Start }) {
-      ForEach(this.categories, (item: CategoryItem) => {
-        Column({ space: 4 }) {
-          Text(item.icon)
-            .fontSize(20)
-          Text(item.name)
-            .fontSize(12)
-            .fontColor(this.categoryId === item.id ? COLOR_PRIMARY : COLOR_TEXT)
+    Column({ space: 8 }) {
+      ForEach(this.chunkCategories(this.categories, 4), (row: CategoryItem[], rowIndex: number) => {
+        Row({ space: 8 }) {
+          ForEach(row, (item: CategoryItem) => {
+            Button({ type: ButtonType.Normal }) {
+              Column({ space: 4 }) {
+                Text(item.icon)
+                  .fontSize(20)
+                Text(item.name)
+                  .fontSize(12)
+                  .fontColor(this.categoryId === item.id ? Color.White : COLOR_TEXT)
+              }
+              .justifyContent(FlexAlign.Center)
+            }
+            .width(68)
+            .height(64)
+            .padding(0)
+            .borderRadius(12)
+            .backgroundColor(this.categoryId === item.id ? COLOR_PRIMARY : '#F2F4F8')
+            .stateEffect(true)
+            .onClick(() => {
+              this.categoryId = item.id;
+              console.info(`[LedgerBook] pick category id=${item.id} name=${item.name}`);
+              promptAction.showToast({ message: `已选择 ${item.name}` });
+            })
+          }, (item: CategoryItem) => `${item.id}`)
         }
-        .width(72)
-        .height(66)
-        .justifyContent(FlexAlign.Center)
-        .margin({ right: 8, bottom: 8 })
-        .borderRadius(12)
-        .backgroundColor(this.categoryId === item.id ? '#E8EFFF' : '#F2F4F8')
-        .border({ width: this.categoryId === item.id ? 1.5 : 0, color: COLOR_PRIMARY })
-        .onClick(() => {
-          this.categoryId = item.id;
-        })
-      }, (item: CategoryItem) => `${item.id}`)
+        .width('100%')
+      }, (row: CategoryItem[], rowIndex: number) => `category-row-${rowIndex}`)
+
+      if (this.categories.length === 0) {
+        Text('分类数据未加载成功')
+          .fontSize(12)
+          .fontColor('#E5484D')
+      }
     }
     .width('100%')
+    .alignItems(HorizontalAlign.Start)
   }
 
   @Builder
   accountRow() {
-    Flex({ wrap: FlexWrap.Wrap }) {
+    Row({ space: 8 }) {
       ForEach(this.accounts, (item: AccountItem) => {
-        Text(item.name)
+        Button(item.name, { type: ButtonType.Normal })
           .fontSize(13)
           .fontColor(this.accountId === item.id ? Color.White : COLOR_TEXT)
-          .padding({ left: 14, right: 14, top: 7, bottom: 7 })
-          .margin({ right: 8, bottom: 8 })
-          .borderRadius(16)
+          .height(30)
+          .padding({ left: 14, right: 14 })
+          .borderRadius(15)
           .backgroundColor(this.accountId === item.id ? COLOR_PRIMARY : '#F2F4F8')
+          .stateEffect(true)
           .onClick(() => {
             this.accountId = item.id;
           })
@@ -289,55 +469,72 @@ struct AddBill {
   build() {
     Column() {
       this.topBar()
-      Scroll() {
+
+      // 内容区统一用外层 padding 控制左右留白，避免依赖 calc() 宽度
+      Column() {
+        // 金额与分类放在固定区域，不进 Scroll：
+        // 预览器里滚动容器可能拦截点击，分类必须在任何环境下都能点
         Column() {
           this.typeSwitch()
           this.amountInput()
-          this.sectionTitle('分类')
+          this.quickAmounts()
+          this.categoryHeader()
           this.categoryGrid()
-          this.sectionTitle('账户')
-          this.accountRow()
-          this.sectionTitle('备注')
-          TextInput({ text: this.remark, placeholder: '选填，比如「和同事吃午饭」' })
-            .fontSize(14)
-            .placeholderColor('#C4C9D2')
-            .backgroundColor('#F2F4F8')
-            .borderRadius(10)
-            .height(46)
-            .padding({ left: 12, right: 12 })
-            .focusOnTouch(true)
-            .enableKeyboardOnFocus(true)
-            .onChange((value: string) => {
-              this.remark = value;
-            })
-          this.dateRow()
         }
         .width('100%')
-        .padding({ left: 16, right: 16, bottom: 24 })
+        .padding({ left: 16, right: 16, bottom: 14 })
         .backgroundColor(COLOR_CARD)
         .borderRadius(16)
-      }
-      .layoutWeight(1)
-      .width('100%')
-      .padding({ left: 12, right: 12, top: 4, bottom: 12 })
-      .scrollBar(BarState.Off)
 
-      Button(this.submitting ? '保存中…' : '保存')
+        Scroll() {
+          Column() {
+            this.sectionTitle('账户')
+            this.accountRow()
+            this.sectionTitle('备注')
+            TextInput({ text: this.remark, placeholder: '选填，比如「和同事吃午饭」' })
+              .fontSize(14)
+              .placeholderColor('#C4C9D2')
+              .backgroundColor('#F2F4F8')
+              .borderRadius(10)
+              .height(46)
+              .padding({ left: 12, right: 12 })
+              .focusOnTouch(true)
+              .enableKeyboardOnFocus(true)
+              .onChange((value: string) => {
+                this.remark = value;
+              })
+            this.quickRemarks()
+            this.dateRow()
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, bottom: 20 })
+          .backgroundColor(COLOR_CARD)
+          .borderRadius(16)
+        }
+        .layoutWeight(1)
         .width('100%')
-        .height(48)
-        .borderRadius(24)
-        .backgroundColor(COLOR_PRIMARY)
-        .fontSize(16)
-        .fontColor(Color.White)
-        .enabled(!this.submitting)
-        .margin({ left: 16, right: 16, bottom: 20 })
-        .onClick(() => {
-          this.save();
-        })
+        .margin({ top: 12 })
+        .scrollBar(BarState.Off)
+
+        Button(this.submitting ? '保存中…' : '保存')
+          .width('100%')
+          .height(48)
+          .borderRadius(24)
+          .backgroundColor(COLOR_PRIMARY)
+          .fontSize(16)
+          .fontColor(Color.White)
+          .enabled(!this.submitting)
+          .margin({ top: 12, bottom: 16 })
+          .onClick(() => {
+            this.save();
+          })
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .padding({ left: 12, right: 12 })
     }
     .width('100%')
     .height('100%')
-    .padding({ left: 0, right: 0 })
     .backgroundColor(COLOR_BG)
   }
 }

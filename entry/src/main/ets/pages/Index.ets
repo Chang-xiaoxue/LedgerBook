@@ -35,9 +35,18 @@ struct Index {
     this.loadData();
   }
 
+  /** 预览器里可能拿不到 AbilityContext，此时数据层会自动走内存模式 */
+  obtainContext(): common.UIAbilityContext | undefined {
+    try {
+      return getContext(this) as common.UIAbilityContext;
+    } catch (err) {
+      return undefined;
+    }
+  }
+
   async loadData(): Promise<void> {
     try {
-      const context = getContext(this) as common.UIAbilityContext;
+      const context = this.obtainContext();
       const start: number = DateUtil.monthStart(this.monthOffset);
       const end: number = DateUtil.monthEnd(this.monthOffset);
       const bills: BillItem[] = await LedgerDb.queryBills(context, start, end);
@@ -91,6 +100,10 @@ struct Index {
     router.pushUrl({ url: 'pages/AddBill' });
   }
 
+  goStats(): void {
+    router.pushUrl({ url: 'pages/Stats' });
+  }
+
   confirmDelete(item: BillItem): void {
     AlertDialog.show({
       title: '删除账单',
@@ -113,7 +126,7 @@ struct Index {
 
   async removeBill(item: BillItem): Promise<void> {
     try {
-      const context = getContext(this) as common.UIAbilityContext;
+      const context = this.obtainContext();
       await LedgerDb.deleteBill(context, item.id);
       await this.loadData();
       promptAction.showToast({ message: '已删除' });
@@ -141,9 +154,16 @@ struct Index {
       Text('›')
         .fontSize(26)
         .fontColor(COLOR_TEXT)
-        .padding({ left: 10, right: 10 })
+        .padding({ left: 10, right: 4 })
         .onClick(() => {
           this.changeMonth(1);
+        })
+      Text('统计')
+        .fontSize(12)
+        .fontColor(COLOR_PRIMARY)
+        .padding({ left: 6, right: 2 })
+        .onClick(() => {
+          this.goStats();
         })
     }
     .width('100%')

@@ -2,9 +2,12 @@ import { relationalStore } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
 import {
   AccountItem,
+  AccountSeed,
   BillDraft,
   BillItem,
   CategoryItem,
+  CategorySeed,
+  CategoryShare,
   MonthSummary,
   ACCOUNT_SEEDS,
   CATEGORY_SEEDS,
@@ -53,12 +56,19 @@ const SQL_CREATE_BILL_INDEX: string = 'CREATE INDEX IF NOT EXISTS idx_bill_date 
 /**
  * 数据库入口：单例持有 RdbStore，负责建库、预置数据与全部增删改查。
  * 统计一律交给 SQL 聚合，不在内存里遍历。
+ *
+ * 降级策略：预览器（Previewer）不支持 relationalStore，打开数据库会失败。
+ * 此时自动切换到内存存储，界面、分类、记账流程仍可完整运行；
+ * 真机上一切照旧走 SQLite。
  */
 export class LedgerDb {
   private static store: relationalStore.RdbStore | undefined = undefined;
   private static opening: Promise<relationalStore.RdbStore> | undefined = undefined;
+  private static memoryMode: boolean = false;
+  private static memoryBills: BillItem[] = [];
+  private static memoryNextId: number = 1;
 
-  static async getStore(context: common.Context): Promise<relationalStore.RdbStore> {
+  private static async getStore(context: common.Context): Promise<relationalStore.RdbStore> {
     if (LedgerDb.store !== undefined) {
       return LedgerDb.store;
     }
@@ -66,6 +76,49 @@ export class LedgerDb {
       LedgerDb.opening = LedgerDb.open(context);
     }
     return await LedgerDb.opening;
+  }
+
+  /** 取数据库；取不到或超时就标记内存模式并返回 undefined */
+  private static async storeOrMemory(context: common.Context | undefined): Promise<relationalStore.RdbStore | undefined> {
+    if (context === undefined || LedgerDb.memoryMode) {
+      LedgerDb.memoryMode = true;
+      return undefined;
+    }
+    try {
+      // 预览器里 getRdbStore 是 mock 实现，可能不返回也不抛错，
+      // 用超时兜底；真机首次建库较慢，给足 5 秒避免误降级导致数据不落盘
+      return await LedgerDb.withTimeout(LedgerDb.getStore(context), 5000);
+    } catch (err) {
+      LedgerDb.memoryMode = true;
+      LedgerDb.store = undefined;
+      LedgerDb.opening = undefined;
+      return undefined;
+    }
+  }
+
+  private static withTimeout(task: Promise<relationalStore.RdbStore>,
+    timeoutMs: number): Promise<relationalStore.RdbStore> {
+    return new Promise<relationalStore.RdbStore>((resolve: (store: relationalStore.RdbStore) => void,
+      reject: (reason: Error) => void) => {
+      let settled: boolean = false;
+      setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          reject(new Error('打开数据库超时'));
+        }
+      }, timeoutMs);
+      task.then((store: relationalStore.RdbStore) => {
+        if (!settled) {
+          settled = true;
+          resolve(store);
+        }
+      }).catch((err: Error) => {
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
+      });
+    });
   }
 
   private static async open(context: common.Context): Promise<relationalStore.RdbStore> {
@@ -86,6 +139,20 @@ export class LedgerDb {
       await LedgerDb.seedAccounts(store);
       store.version = DB_VERSION;
     }
+
+    // 健康检查：预览器里这些接口都是空壳 mock，写入不会生效、查询也拿不到行。
+    // 预置完分类后仍读不到数据，说明当前环境存不了东西，直接抛错切内存模式，
+    // 否则会出现「保存提示成功但列表永远为空」的假象。
+    const check: relationalStore.ResultSet = await store.querySql('SELECT COUNT(*) AS c FROM t_category');
+    let total: number = 0;
+    if (check.goToFirstRow()) {
+      total = check.getLong(check.getColumnIndex('c'));
+    }
+    check.close();
+    if (total <= 0) {
+      throw new Error('数据存储不可用');
+    }
+
     LedgerDb.store = store;
     return store;
   }
@@ -132,11 +199,36 @@ export class LedgerDb {
     }
   }
 
-  static async queryCategories(context: common.Context, type: number): Promise<CategoryItem[]> {
-    const store: relationalStore.RdbStore = await LedgerDb.getStore(context);
+  /** 内存模式下分类 id 与预置数据下标一一对应，保证与数据库模式的表现一致 */
+  private static memCategory(id: number): CategorySeed | undefined {
+    const index: number = id - 1;
+    if (index >= 0 && index < CATEGORY_SEEDS.length) {
+      return CATEGORY_SEEDS[index];
+    }
+    return undefined;
+  }
+
+  private static memAccount(id: number): AccountSeed | undefined {
+    const index: number = id - 1;
+    if (index >= 0 && index < ACCOUNT_SEEDS.length) {
+      return ACCOUNT_SEEDS[index];
+    }
+    return undefined;
+  }
+
+  static async queryCategories(context: common.Context | undefined, type: number): Promise<CategoryItem[]> {
+    const store: relationalStore.RdbStore | undefined = await LedgerDb.storeOrMemory(context);
+    const list: CategoryItem[] = [];
+    if (store === undefined) {
+      for (let i = 0; i < CATEGORY_SEEDS.length; i++) {
+        if (CATEGORY_SEEDS[i].type === type) {
+          list.push({ id: i + 1, name: CATEGORY_SEEDS[i].name, icon: CATEGORY_SEEDS[i].icon });
+        }
+      }
+      return list;
+    }
     const resultSet: relationalStore.ResultSet =
       await store.querySql('SELECT id, name, icon FROM t_category WHERE type = ? ORDER BY sort ASC, id ASC', [type]);
-    const list: CategoryItem[] = [];
     while (resultSet.goToNextRow()) {
       const item: CategoryItem = {
         id: resultSet.getLong(resultSet.getColumnIndex('id')),
@@ -149,10 +241,16 @@ export class LedgerDb {
     return list;
   }
 
-  static async queryAccounts(context: common.Context): Promise<AccountItem[]> {
-    const store: relationalStore.RdbStore = await LedgerDb.getStore(context);
-    const resultSet: relationalStore.ResultSet = await store.querySql('SELECT id, name FROM t_account ORDER BY id ASC');
+  static async queryAccounts(context: common.Context | undefined): Promise<AccountItem[]> {
+    const store: relationalStore.RdbStore | undefined = await LedgerDb.storeOrMemory(context);
     const list: AccountItem[] = [];
+    if (store === undefined) {
+      for (let i = 0; i < ACCOUNT_SEEDS.length; i++) {
+        list.push({ id: i + 1, name: ACCOUNT_SEEDS[i].name });
+      }
+      return list;
+    }
+    const resultSet: relationalStore.ResultSet = await store.querySql('SELECT id, name FROM t_account ORDER BY id ASC');
     while (resultSet.goToNextRow()) {
       const item: AccountItem = {
         id: resultSet.getLong(resultSet.getColumnIndex('id')),
@@ -165,8 +263,24 @@ export class LedgerDb {
   }
 
   /** 查询某个月区间内的全部账单，按时间倒序 */
-  static async queryBills(context: common.Context, start: number, end: number): Promise<BillItem[]> {
-    const store: relationalStore.RdbStore = await LedgerDb.getStore(context);
+  static async queryBills(context: common.Context | undefined, start: number, end: number): Promise<BillItem[]> {
+    const store: relationalStore.RdbStore | undefined = await LedgerDb.storeOrMemory(context);
+    if (store === undefined) {
+      const memoryList: BillItem[] = [];
+      for (let i = 0; i < LedgerDb.memoryBills.length; i++) {
+        const bill: BillItem = LedgerDb.memoryBills[i];
+        if (bill.date >= start && bill.date < end) {
+          memoryList.push(bill);
+        }
+      }
+      memoryList.sort((a: BillItem, b: BillItem) => {
+        if (a.date !== b.date) {
+          return b.date - a.date;
+        }
+        return b.id - a.id;
+      });
+      return memoryList;
+    }
     const sql: string = 'SELECT b.id AS id, b.amount AS amount, b.type AS type, b.category_id AS category_id, ' +
       'b.date AS date, b.remark AS remark, c.name AS category_name, c.icon AS icon, a.name AS account_name ' +
       'FROM t_bill b ' +
@@ -195,12 +309,26 @@ export class LedgerDb {
   }
 
   /** 月度汇总：一条 GROUP BY 搞定，不在内存里累加 */
-  static async queryMonthSummary(context: common.Context, start: number, end: number): Promise<MonthSummary> {
-    const store: relationalStore.RdbStore = await LedgerDb.getStore(context);
-    const sql: string = 'SELECT type, SUM(amount) AS total FROM t_bill WHERE date >= ? AND date < ? GROUP BY type';
-    const resultSet: relationalStore.ResultSet = await store.querySql(sql, [start, end]);
+  static async queryMonthSummary(context: common.Context | undefined, start: number, end: number): Promise<MonthSummary> {
+    const store: relationalStore.RdbStore | undefined = await LedgerDb.storeOrMemory(context);
     let expense: number = 0;
     let income: number = 0;
+    if (store === undefined) {
+      for (let i = 0; i < LedgerDb.memoryBills.length; i++) {
+        const bill: BillItem = LedgerDb.memoryBills[i];
+        if (bill.date < start || bill.date >= end) {
+          continue;
+        }
+        if (bill.type === TYPE_EXPENSE) {
+          expense += bill.amount;
+        } else if (bill.type === TYPE_INCOME) {
+          income += bill.amount;
+        }
+      }
+      return { expense: expense, income: income, balance: income - expense };
+    }
+    const sql: string = 'SELECT type, SUM(amount) AS total FROM t_bill WHERE date >= ? AND date < ? GROUP BY type';
+    const resultSet: relationalStore.ResultSet = await store.querySql(sql, [start, end]);
     while (resultSet.goToNextRow()) {
       const type: number = resultSet.getLong(resultSet.getColumnIndex('type'));
       const total: number = resultSet.getDouble(resultSet.getColumnIndex('total'));
@@ -214,8 +342,70 @@ export class LedgerDb {
     return { expense: expense, income: income, balance: income - expense };
   }
 
-  static async addBill(context: common.Context, bill: BillDraft): Promise<number> {
-    const store: relationalStore.RdbStore = await LedgerDb.getStore(context);
+  /** 统计页：某月各分类支出合计，按金额倒序 */
+  static async queryCategoryShare(context: common.Context | undefined,
+    start: number, end: number): Promise<CategoryShare[]> {
+    const store: relationalStore.RdbStore | undefined = await LedgerDb.storeOrMemory(context);
+    const list: CategoryShare[] = [];
+    if (store === undefined) {
+      for (let i = 0; i < LedgerDb.memoryBills.length; i++) {
+        const bill: BillItem = LedgerDb.memoryBills[i];
+        if (bill.type !== TYPE_EXPENSE || bill.date < start || bill.date >= end) {
+          continue;
+        }
+        let hit: CategoryShare | undefined = undefined;
+        for (let j = 0; j < list.length; j++) {
+          if (list[j].categoryId === bill.categoryId) {
+            hit = list[j];
+            break;
+          }
+        }
+        if (hit === undefined) {
+          list.push({ categoryId: bill.categoryId, name: bill.categoryName,
+            icon: bill.icon, amount: bill.amount });
+        } else {
+          hit.amount += bill.amount;
+        }
+      }
+      list.sort((a: CategoryShare, b: CategoryShare) => b.amount - a.amount);
+      return list;
+    }
+    const sql: string = 'SELECT b.category_id AS cid, c.name AS cname, c.icon AS cicon, SUM(b.amount) AS total ' +
+      'FROM t_bill b LEFT JOIN t_category c ON b.category_id = c.id ' +
+      'WHERE b.type = ? AND b.date >= ? AND b.date < ? ' +
+      'GROUP BY b.category_id ORDER BY total DESC';
+    const resultSet: relationalStore.ResultSet = await store.querySql(sql, [TYPE_EXPENSE, start, end]);
+    while (resultSet.goToNextRow()) {
+      list.push({
+        categoryId: resultSet.getLong(resultSet.getColumnIndex('cid')),
+        name: resultSet.getString(resultSet.getColumnIndex('cname')),
+        icon: resultSet.getString(resultSet.getColumnIndex('cicon')),
+        amount: resultSet.getDouble(resultSet.getColumnIndex('total'))
+      });
+    }
+    resultSet.close();
+    return list;
+  }
+
+  static async addBill(context: common.Context | undefined, bill: BillDraft): Promise<number> {    const store: relationalStore.RdbStore | undefined = await LedgerDb.storeOrMemory(context);
+    if (store === undefined) {
+      const category: CategorySeed | undefined = LedgerDb.memCategory(bill.categoryId);
+      const account: AccountSeed | undefined = LedgerDb.memAccount(bill.accountId);
+      const item: BillItem = {
+        id: LedgerDb.memoryNextId,
+        amount: bill.amount,
+        type: bill.type,
+        categoryId: bill.categoryId,
+        categoryName: category === undefined ? '未分类' : category.name,
+        icon: category === undefined ? '📦' : category.icon,
+        accountName: account === undefined ? '现金' : account.name,
+        date: bill.date,
+        remark: bill.remark
+      };
+      LedgerDb.memoryNextId++;
+      LedgerDb.memoryBills.push(item);
+      return item.id;
+    }
     const values: relationalStore.ValuesBucket = {
       'amount': bill.amount,
       'type': bill.type,
@@ -228,8 +418,28 @@ export class LedgerDb {
     return await store.insert('t_bill', values);
   }
 
-  static async updateBill(context: common.Context, id: number, bill: BillDraft): Promise<void> {
-    const store: relationalStore.RdbStore = await LedgerDb.getStore(context);
+  static async updateBill(context: common.Context | undefined, id: number, bill: BillDraft): Promise<void> {
+    const store: relationalStore.RdbStore | undefined = await LedgerDb.storeOrMemory(context);
+    if (store === undefined) {
+      const category: CategorySeed | undefined = LedgerDb.memCategory(bill.categoryId);
+      const account: AccountSeed | undefined = LedgerDb.memAccount(bill.accountId);
+      for (let i = 0; i < LedgerDb.memoryBills.length; i++) {
+        if (LedgerDb.memoryBills[i].id !== id) {
+          continue;
+        }
+        const item: BillItem = LedgerDb.memoryBills[i];
+        item.amount = bill.amount;
+        item.type = bill.type;
+        item.categoryId = bill.categoryId;
+        item.categoryName = category === undefined ? '未分类' : category.name;
+        item.icon = category === undefined ? '📦' : category.icon;
+        item.accountName = account === undefined ? '现金' : account.name;
+        item.date = bill.date;
+        item.remark = bill.remark;
+        return;
+      }
+      return;
+    }
     const values: relationalStore.ValuesBucket = {
       'amount': bill.amount,
       'type': bill.type,
@@ -243,8 +453,18 @@ export class LedgerDb {
     await store.update(values, predicates);
   }
 
-  static async deleteBill(context: common.Context, id: number): Promise<void> {
-    const store: relationalStore.RdbStore = await LedgerDb.getStore(context);
+  static async deleteBill(context: common.Context | undefined, id: number): Promise<void> {
+    const store: relationalStore.RdbStore | undefined = await LedgerDb.storeOrMemory(context);
+    if (store === undefined) {
+      const remain: BillItem[] = [];
+      for (let i = 0; i < LedgerDb.memoryBills.length; i++) {
+        if (LedgerDb.memoryBills[i].id !== id) {
+          remain.push(LedgerDb.memoryBills[i]);
+        }
+      }
+      LedgerDb.memoryBills = remain;
+      return;
+    }
     const predicates: relationalStore.RdbPredicates = new relationalStore.RdbPredicates('t_bill');
     predicates.equalTo('id', id);
     await store.delete(predicates);
