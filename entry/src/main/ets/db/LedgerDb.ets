@@ -1,5 +1,7 @@
 import { relationalStore } from '@kit.ArkData';
 import { common } from '@kit.AbilityKit';
+import { fileIo as fs } from '@kit.CoreFileKit';
+import { util } from '@kit.ArkTS';
 import {
   AccountItem,
   AccountSeed,
@@ -67,6 +69,9 @@ export class LedgerDb {
   private static memoryMode: boolean = false;
   private static memoryBills: BillItem[] = [];
   private static memoryNextId: number = 1;
+  /** 内存模式下用于落盘的 JSON 文件路径（预览器专用，真机不会走到） */
+  private static memoryFile: string | undefined = undefined;
+  private static diskLoaded: boolean = false;
 
   private static async getStore(context: common.Context): Promise<relationalStore.RdbStore> {
     if (LedgerDb.store !== undefined) {
@@ -82,6 +87,7 @@ export class LedgerDb {
   private static async storeOrMemory(context: common.Context | undefined): Promise<relationalStore.RdbStore | undefined> {
     if (context === undefined || LedgerDb.memoryMode) {
       LedgerDb.memoryMode = true;
+      await LedgerDb.ensureDiskLoaded(context);
       return undefined;
     }
     try {
@@ -92,7 +98,70 @@ export class LedgerDb {
       LedgerDb.memoryMode = true;
       LedgerDb.store = undefined;
       LedgerDb.opening = undefined;
+      await LedgerDb.ensureDiskLoaded(context);
       return undefined;
+    }
+  }
+
+  /**
+   * 预览器没有 SQLite，内存数据一关就没了。
+   * 这里把内存账单序列化成 JSON 存到应用沙箱，下次启动读回来，
+   * 让预览器里的记账数据可以跨会话保留；真机走数据库，不会执行到这里。
+   */
+  private static async ensureDiskLoaded(context: common.Context | undefined): Promise<void> {
+    if (LedgerDb.diskLoaded) {
+      return;
+    }
+    LedgerDb.diskLoaded = true;
+    if (context === undefined) {
+      return;
+    }
+    try {
+      const path: string = `${context.filesDir}/preview_bills.json`;
+      LedgerDb.memoryFile = path;
+      if (!fs.accessSync(path)) {
+        return;
+      }
+      const stat: fs.Stat = fs.statSync(path);
+      if (stat.size <= 0) {
+        return;
+      }
+      const file: fs.File = fs.openSync(path, fs.OpenMode.READ_ONLY);
+      const buffer: ArrayBuffer = new ArrayBuffer(stat.size);
+      fs.readSync(file.fd, buffer);
+      fs.closeSync(file);
+      const text: string = util.TextDecoder.create('utf-8').decodeToString(new Uint8Array(buffer));
+      const list: BillItem[] = JSON.parse(text) as BillItem[];
+      if (list.length > 0) {
+        LedgerDb.memoryBills = list;
+        let maxId: number = 0;
+        for (let i = 0; i < list.length; i++) {
+          if (list[i].id > maxId) {
+            maxId = list[i].id;
+          }
+        }
+        LedgerDb.memoryNextId = maxId + 1;
+      }
+      console.info(`[LedgerBook] preview storage loaded bills=${list.length}`);
+    } catch (err) {
+      console.error(`[LedgerBook] preview storage load failed: ${(err as Error).message}`);
+    }
+  }
+
+  /** 内存数据有变更时写回 JSON 文件；写失败不影响界面 */
+  private static persistMemory(): void {
+    const path: string | undefined = LedgerDb.memoryFile;
+    if (path === undefined) {
+      return;
+    }
+    try {
+      const text: string = JSON.stringify(LedgerDb.memoryBills);
+      const file: fs.File = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      fs.writeSync(file.fd, text);
+      fs.closeSync(file);
+      console.info(`[LedgerBook] preview storage saved bills=${LedgerDb.memoryBills.length}`);
+    } catch (err) {
+      console.error(`[LedgerBook] preview storage save failed: ${(err as Error).message}`);
     }
   }
 
@@ -279,6 +348,8 @@ export class LedgerDb {
         }
         return b.id - a.id;
       });
+      console.info(`[LedgerBook] memory query ${memoryList.length}/${LedgerDb.memoryBills.length} ` +
+        `range=${start}~${end}`);
       return memoryList;
     }
     const sql: string = 'SELECT b.id AS id, b.amount AS amount, b.type AS type, b.category_id AS category_id, ' +
@@ -407,6 +478,8 @@ export class LedgerDb {
       };
       LedgerDb.memoryNextId++;
       LedgerDb.memoryBills.push(item);
+      console.info(`[LedgerBook] memory add id=${item.id} date=${item.date} total=${LedgerDb.memoryBills.length}`);
+      LedgerDb.persistMemory();
       return item.id;
     }
     const values: relationalStore.ValuesBucket = {
@@ -440,6 +513,7 @@ export class LedgerDb {
         item.accountName = account === undefined ? '现金' : account.name;
         item.date = bill.date;
         item.remark = bill.remark;
+        LedgerDb.persistMemory();
         return;
       }
       return;
@@ -467,6 +541,7 @@ export class LedgerDb {
         }
       }
       LedgerDb.memoryBills = remain;
+      LedgerDb.persistMemory();
       return;
     }
     const predicates: relationalStore.RdbPredicates = new relationalStore.RdbPredicates('t_bill');

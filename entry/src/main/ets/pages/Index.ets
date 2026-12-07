@@ -52,6 +52,8 @@ struct Index {
       const bills: BillItem[] = await LedgerDb.queryBills(context, start, end);
       this.summary = await LedgerDb.queryMonthSummary(context, start, end);
       this.groups = this.groupBills(bills);
+      console.info(`[LedgerBook] home bills=${bills.length} groups=${this.groups.length} ` +
+        `expense=${this.summary.expense}`);
     } catch (err) {
       promptAction.showToast({ message: '数据加载失败' });
     }
@@ -285,13 +287,24 @@ struct Index {
         .fontSize(16)
         .fontWeight(FontWeight.Medium)
         .fontColor(item.type === TYPE_EXPENSE ? COLOR_TEXT : COLOR_INCOME)
+
+      // 独立按钮作为编辑入口：列表行本身的 onClick 在预览器里不触发
+      Button('编辑')
+        .fontSize(12)
+        .fontColor(COLOR_PRIMARY)
+        .backgroundColor('#EEF3FF')
+        .height(26)
+        .width(52)
+        .padding({ left: 0, right: 0 })
+        .borderRadius(13)
+        .margin({ left: 4 })
+        .onClick(() => {
+          this.goEdit(item);
+        })
     }
     .width('100%')
     .padding({ top: 12, bottom: 12 })
     .alignItems(VerticalAlign.Center)
-    .onClick(() => {
-      this.goEdit(item);
-    })
   }
 
   @Builder
@@ -320,9 +333,11 @@ struct Index {
               this.billRow(item)
             }
             .swipeAction({ end: this.deleteAction(item) })
-          }, (item: BillItem) => `${item.id}`)
+          }, // key 必须带上金额/分类/备注：只用 id 时内容变了 key 没变，ArkUI 会复用旧节点不刷新
+          (item: BillItem) => `${item.id}-${item.amount}-${item.categoryId}-${item.remark}`)
         }
-      }, (group: DayGroup) => group.key)
+      }, // 分组 key 同样要带上条目数与合计，否则分组子树整体不会重建
+      (group: DayGroup) => `${group.key}-${group.items.length}-${group.totalText}`)
     }
     .layoutWeight(1)
     .width('100%')

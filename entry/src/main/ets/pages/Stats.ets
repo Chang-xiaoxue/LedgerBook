@@ -345,16 +345,21 @@ struct Stats {
   @Builder
   ringChart() {
     Stack() {
-      ForEach(this.buildRing(), (segment: SegmentPath) => {
-        Path()
-          .width(RING_SIZE)
-          .height(RING_SIZE)
-          .commands(segment.commands)
-          .stroke(segment.color)
-          .strokeWidth(RING_WIDTH)
-          .strokeLineCap(LineCapStyle.Butt)
-          .fillOpacity(0)
-      }, (segment: SegmentPath) => segment.commands)
+      Shape() {
+        ForEach(this.buildRing(), (segment: SegmentPath) => {
+          Path()
+            .commands(segment.commands)
+            .stroke(segment.color)
+            .strokeWidth(RING_WIDTH)
+            .strokeLineCap(LineCapStyle.Butt)
+            .fillOpacity(0)
+        }, (segment: SegmentPath) => segment.commands)
+      }
+      // 关键：显式指定 viewPort，让所有弧线共用同一套 0~180 坐标系。
+      // 不给 viewPort 时，Path 会把自己的小弧线拉伸铺满整个组件，形状就乱了
+      .viewPort({ x: 0, y: 0, width: RING_SIZE, height: RING_SIZE })
+      .width(RING_SIZE)
+      .height(RING_SIZE)
 
       Column({ space: 2 }) {
         Text('总支出')
@@ -425,7 +430,7 @@ struct Stats {
         Column() {
           ForEach(this.shares, (share: CategoryShare, index: number) => {
             this.legendRow(share, index)
-          }, (share: CategoryShare) => `${share.categoryId}`)
+          }, (share: CategoryShare) => `${share.categoryId}-${share.amount}`)
         }
         .width('100%')
       }
@@ -474,7 +479,7 @@ struct Stats {
           .layoutWeight(1)
           .justifyContent(FlexAlign.End)
           .alignItems(HorizontalAlign.Center)
-        }, (bar: BarItem) => bar.label)
+        }, (bar: BarItem) => `${bar.label}-${bar.amount}`)
       }
       .width('100%')
       .height(150)
