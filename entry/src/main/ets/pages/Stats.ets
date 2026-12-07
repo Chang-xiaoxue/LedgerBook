@@ -1,5 +1,5 @@
 import { common } from '@kit.AbilityKit';
-import { promptAction, router } from '@kit.ArkUI';
+import { router } from '@kit.ArkUI';
 import {
   BillItem,
   CategoryShare,
@@ -61,29 +61,96 @@ struct Stats {
   }
 
   async loadData(): Promise<void> {
+    const context: common.UIAbilityContext | undefined = this.obtainContext();
+    const start: number = DateUtil.monthStart(this.monthOffset);
+    const end: number = DateUtil.monthEnd(this.monthOffset);
+
+    let bills: BillItem[] = [];
     try {
-      const context = this.obtainContext();
-      const start: number = DateUtil.monthStart(this.monthOffset);
-      const end: number = DateUtil.monthEnd(this.monthOffset);
-      this.summary = await LedgerDb.queryMonthSummary(context, start, end);
-      this.shares = await LedgerDb.queryCategoryShare(context, start, end);
-      this.bars = await this.buildWeekBars(context);
+      bills = await LedgerDb.queryBills(context, start, end);
     } catch (err) {
-      promptAction.showToast({ message: '数据加载失败' });
+      console.error(`[LedgerBook] queryBills failed: ${(err as Error).message}`);
     }
+
+    // 汇总、占比、柱状各自独立兜底，任一步失败都不影响其余部分渲染。
+    // 用语句级 try/catch：方法不存在时异常是同步抛出的，.catch() 挂不上去。
+    try {
+      this.summary = await LedgerDb.queryMonthSummary(context, start, end);
+    } catch (err) {
+      console.error(`[LedgerBook] queryMonthSummary failed: ${(err as Error).message}`);
+      this.summary = Stats.summaryFromBills(bills);
+    }
+
+    try {
+      this.shares = await LedgerDb.queryCategoryShare(context, start, end);
+    } catch (err) {
+      // 预览器里数据层可能还是旧模块，没有这个方法，退化为内存聚合
+      console.error(`[LedgerBook] queryCategoryShare failed: ${(err as Error).message}`);
+      this.shares = Stats.sharesFromBills(bills);
+    }
+    if (this.shares.length === 0 && bills.length > 0) {
+      this.shares = Stats.sharesFromBills(bills);
+    }
+
+    // 近 7 天可能跨月，单独按 7 天窗口取数
+    const today: Date = new Date();
+    const weekStart: number = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6).getTime();
+    const weekEnd: number = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1).getTime();
+    let weekBills: BillItem[] = bills;
+    try {
+      weekBills = await LedgerDb.queryBills(context, weekStart, weekEnd);
+    } catch (err) {
+      console.error(`[LedgerBook] queryBills(week) failed: ${(err as Error).message}`);
+    }
+    this.bars = this.buildWeekBars(weekBills);
     this.loaded = true;
   }
 
+  static summaryFromBills(bills: BillItem[]): MonthSummary {
+    let expense: number = 0;
+    let income: number = 0;
+    for (let i = 0; i < bills.length; i++) {
+      if (bills[i].type === TYPE_EXPENSE) {
+        expense += bills[i].amount;
+      } else {
+        income += bills[i].amount;
+      }
+    }
+    return { expense: expense, income: income, balance: income - expense };
+  }
+
+  static sharesFromBills(bills: BillItem[]): CategoryShare[] {
+    const list: CategoryShare[] = [];
+    for (let i = 0; i < bills.length; i++) {
+      const bill: BillItem = bills[i];
+      if (bill.type !== TYPE_EXPENSE) {
+        continue;
+      }
+      let hit: CategoryShare | undefined = undefined;
+      for (let j = 0; j < list.length; j++) {
+        if (list[j].categoryId === bill.categoryId) {
+          hit = list[j];
+          break;
+        }
+      }
+      if (hit === undefined) {
+        list.push({ categoryId: bill.categoryId, name: bill.categoryName,
+          icon: bill.icon, amount: bill.amount });
+      } else {
+        hit.amount += bill.amount;
+      }
+    }
+    list.sort((a: CategoryShare, b: CategoryShare) => b.amount - a.amount);
+    return list;
+  }
+
   /** 近 7 天支出：数据量很小，取回后在内存里按天归并即可 */
-  async buildWeekBars(context: common.UIAbilityContext | undefined): Promise<BarItem[]> {
+  buildWeekBars(bills: BillItem[]): BarItem[] {
     const today: Date = new Date();
     const days: Date[] = [];
     for (let i = 6; i >= 0; i--) {
       days.push(new Date(today.getFullYear(), today.getMonth(), today.getDate() - i));
     }
-    const start: number = days[0].getTime();
-    const end: number = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1).getTime();
-    const bills: BillItem[] = await LedgerDb.queryBills(context, start, end);
 
     const totals: Map<string, number> = new Map<string, number>();
     for (let i = 0; i < bills.length; i++) {
