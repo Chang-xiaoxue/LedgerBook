@@ -282,6 +282,7 @@ export class LedgerDb {
       return memoryList;
     }
     const sql: string = 'SELECT b.id AS id, b.amount AS amount, b.type AS type, b.category_id AS category_id, ' +
+      'b.account_id AS account_id, ' +
       'b.date AS date, b.remark AS remark, c.name AS category_name, c.icon AS icon, a.name AS account_name ' +
       'FROM t_bill b ' +
       'LEFT JOIN t_category c ON b.category_id = c.id ' +
@@ -298,6 +299,7 @@ export class LedgerDb {
         categoryId: resultSet.getLong(resultSet.getColumnIndex('category_id')),
         categoryName: resultSet.getString(resultSet.getColumnIndex('category_name')),
         icon: resultSet.getString(resultSet.getColumnIndex('icon')),
+        accountId: resultSet.getLong(resultSet.getColumnIndex('account_id')),
         accountName: resultSet.getString(resultSet.getColumnIndex('account_name')),
         date: resultSet.getLong(resultSet.getColumnIndex('date')),
         remark: resultSet.getString(resultSet.getColumnIndex('remark'))
@@ -398,6 +400,7 @@ export class LedgerDb {
         categoryId: bill.categoryId,
         categoryName: category === undefined ? '未分类' : category.name,
         icon: category === undefined ? '📦' : category.icon,
+        accountId: bill.accountId,
         accountName: account === undefined ? '现金' : account.name,
         date: bill.date,
         remark: bill.remark
@@ -433,6 +436,7 @@ export class LedgerDb {
         item.categoryId = bill.categoryId;
         item.categoryName = category === undefined ? '未分类' : category.name;
         item.icon = category === undefined ? '📦' : category.icon;
+        item.accountId = bill.accountId;
         item.accountName = account === undefined ? '现金' : account.name;
         item.date = bill.date;
         item.remark = bill.remark;

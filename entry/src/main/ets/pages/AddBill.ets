@@ -19,6 +19,17 @@ import {
 } from '../model/LedgerModel';
 import { LedgerDb } from '../db/LedgerDb';
 
+/** 从首页明细传入的编辑参数，editId 存在即表示编辑已有账单 */
+interface EditParams {
+  editId?: number;
+  amount?: number;
+  type?: number;
+  categoryId?: number;
+  accountId?: number;
+  date?: number;
+  remark?: string;
+}
+
 @Entry
 @Component
 struct AddBill {
@@ -31,15 +42,39 @@ struct AddBill {
   @State billDate: number = Date.now();
   @State remark: string = '';
   @State submitting: boolean = false;
+  /** -1 表示新增，其余为正在编辑的账单 id */
+  @State editId: number = -1;
 
   aboutToAppear(): void {
     console.info('[LedgerBook] add page appear');
+    this.applyEditParams();
     // 先用预置数据把分类/账户铺出来，保证任何时候都有可点的选项，
     // 数据库可用时再异步刷新覆盖，界面不依赖数据库是否就绪
     this.applySeedCategories();
     this.applySeedAccounts();
     this.loadCategories();
     this.loadAccounts();
+  }
+
+  /** 编辑模式：直接用首页传过来的账单字段回填表单，不再查库 */
+  applyEditParams(): void {
+    let params: EditParams | undefined = undefined;
+    try {
+      params = router.getParams() as EditParams;
+    } catch (err) {
+      params = undefined;
+    }
+    if (params === undefined || params.editId === undefined) {
+      return;
+    }
+    this.editId = params.editId;
+    this.billType = params.type === undefined ? TYPE_EXPENSE : params.type;
+    this.amountText = params.amount === undefined ? '' : params.amount.toFixed(2);
+    this.categoryId = params.categoryId === undefined ? -1 : params.categoryId;
+    this.accountId = params.accountId === undefined ? -1 : params.accountId;
+    this.billDate = params.date === undefined ? Date.now() : params.date;
+    this.remark = params.remark === undefined ? '' : params.remark;
+    console.info(`[LedgerBook] edit mode id=${this.editId} categoryId=${this.categoryId}`);
   }
 
   /** 用预置分类填充当前收支类型的可选项 */
@@ -191,8 +226,13 @@ struct AddBill {
         date: this.billDate,
         remark: this.remark.trim()
       };
-      await LedgerDb.addBill(context, draft);
-      promptAction.showToast({ message: '已保存' });
+      if (this.editId >= 0) {
+        await LedgerDb.updateBill(context, this.editId, draft);
+        promptAction.showToast({ message: '已修改' });
+      } else {
+        await LedgerDb.addBill(context, draft);
+        promptAction.showToast({ message: '已保存' });
+      }
       router.back();
     } catch (err) {
       promptAction.showToast({ message: '保存失败，请重试' });
@@ -200,7 +240,6 @@ struct AddBill {
       return;
     }
   }
-
   @Builder
   topBar() {
     Row() {
@@ -211,7 +250,7 @@ struct AddBill {
           router.back();
         })
       Blank()
-      Text(this.billType === TYPE_EXPENSE ? '记支出' : '记收入')
+      Text(this.editId >= 0 ? '编辑账单' : (this.billType === TYPE_EXPENSE ? '记支出' : '记收入'))
         .fontSize(17)
         .fontWeight(FontWeight.Medium)
         .fontColor(COLOR_TEXT)

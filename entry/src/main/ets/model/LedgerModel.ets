@@ -24,6 +24,7 @@ export interface BillItem {
   categoryId: number;
   categoryName: string;
   icon: string;
+  accountId: number;
   accountName: string;
   date: number;
   remark: string;

@@ -104,6 +104,22 @@ struct Index {
     router.pushUrl({ url: 'pages/Stats' });
   }
 
+  /** 带上原账单字段进入编辑，编辑页不再多查一次库 */
+  goEdit(item: BillItem): void {
+    router.pushUrl({
+      url: 'pages/AddBill',
+      params: {
+        editId: item.id,
+        amount: item.amount,
+        type: item.type,
+        categoryId: item.categoryId,
+        accountId: item.accountId,
+        date: item.date,
+        remark: item.remark
+      }
+    });
+  }
+
   confirmDelete(item: BillItem): void {
     AlertDialog.show({
       title: '删除账单',
@@ -273,6 +289,9 @@ struct Index {
     .width('100%')
     .padding({ top: 12, bottom: 12 })
     .alignItems(VerticalAlign.Center)
+    .onClick(() => {
+      this.goEdit(item);
+    })
   }
 
   @Builder
