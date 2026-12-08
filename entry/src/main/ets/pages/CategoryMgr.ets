@@ -19,8 +19,10 @@ interface MgrParams {
 }
 
 /** 可选的分类图标 */
-const ICON_CHOICES: string[] = ['🍜', '☕', '🚌', '🛍️', '🏠', '🎮', '💊', '📚',
-  '🎁', '📦', '🐱', '✈️', '🎵', '💡', '👕', '💧'];
+const ICON_CHOICES: string[] = ['🍜', '🍚', '☕', '🍰', '🚌', '🚇', '🚕', '🛍️',
+  '👕', '🏠', '💡', '💧', '🎮', '🎵', '🎬', '💊',
+  '🏥', '📚', '✏️', '🎁', '📦', '🐱', '🐶', '✈️',
+  '🏖️', '⚽', '🏃', '📱', '💻', '🎧', '🧴', '🧾'];
 
 @Entry
 @Component
@@ -29,6 +31,8 @@ struct CategoryMgr {
   @State categories: CategoryItem[] = [];
   @State newName: string = '';
   @State newIcon: string = ICON_CHOICES[0];
+  /** 大于 0 表示正在编辑该 id 的分类图标/名称 */
+  @State editingId: number = -1;
   @State loading: boolean = false;
 
   aboutToAppear(): void {
@@ -52,8 +56,16 @@ struct CategoryMgr {
     }
   }
 
-  async loadCategories(): Promise<void> {
-    try {
+  /** 图标按每行 7 个切分，保证在 360vp 左右宽度下不会被裁掉 */
+  chunkIcons(icons: string[]): string[][] {
+    const rows: string[][] = [];
+    for (let i = 0; i < icons.length; i += 7) {
+      rows.push(icons.slice(i, i + 7));
+    }
+    return rows;
+  }
+
+  async loadCategories(): Promise<void> {    try {
       const context = this.obtainContext();
       this.categories = await LedgerDb.queryCategories(context, this.billType);
       console.info(`[LedgerBook] category mgr type=${this.billType} count=${this.categories.length}`);
@@ -71,6 +83,19 @@ struct CategoryMgr {
     this.loadCategories();
   }
 
+  startEdit(item: CategoryItem): void {
+    this.editingId = item.id;
+    this.newName = item.name;
+    this.newIcon = item.icon;
+    console.info(`[LedgerBook] category edit start id=${item.id} icon=${item.icon}`);
+  }
+
+  cancelEdit(): void {
+    this.editingId = -1;
+    this.newName = '';
+    this.newIcon = ICON_CHOICES[0];
+  }
+
   async addCategory(): Promise<void> {
     const name: string = this.newName.trim();
     if (name.length === 0) {
@@ -82,7 +107,7 @@ struct CategoryMgr {
       return;
     }
     for (let i = 0; i < this.categories.length; i++) {
-      if (this.categories[i].name === name) {
+      if (this.categories[i].name === name && this.categories[i].id !== this.editingId) {
         promptAction.showToast({ message: '该分类已存在' });
         return;
       }
@@ -90,14 +115,22 @@ struct CategoryMgr {
     this.loading = true;
     try {
       const context = this.obtainContext();
-      const id: number = await LedgerDb.insertCategory(context, name, this.newIcon, this.billType);
-      console.info(`[LedgerBook] category added id=${id} name=${name}`);
-      this.newName = '';
-      await this.loadCategories();
-      promptAction.showToast({ message: `已添加 ${name}` });
+      if (this.editingId > 0) {
+        await LedgerDb.updateCategory(context, this.editingId, name, this.newIcon);
+        console.info(`[LedgerBook] category updated id=${this.editingId} name=${name} icon=${this.newIcon}`);
+        this.cancelEdit();
+        await this.loadCategories();
+        promptAction.showToast({ message: '已保存修改' });
+      } else {
+        const id: number = await LedgerDb.insertCategory(context, name, this.newIcon, this.billType);
+        console.info(`[LedgerBook] category added id=${id} name=${name} icon=${this.newIcon}`);
+        this.newName = '';
+        await this.loadCategories();
+        promptAction.showToast({ message: `已添加 ${name}` });
+      }
     } catch (err) {
-      console.error(`[LedgerBook] category add failed: ${(err as Error).message}`);
-      promptAction.showToast({ message: '添加失败，请重试' });
+      console.error(`[LedgerBook] category save failed: ${(err as Error).message}`);
+      promptAction.showToast({ message: '保存失败，请重试' });
     }
     this.loading = false;
   }
@@ -199,10 +232,17 @@ struct CategoryMgr {
               .padding({ left: 8, right: 8, top: 3, bottom: 3 })
               .borderRadius(9)
           } else {
+            Text('修改')
+              .fontSize(12)
+              .fontColor(COLOR_PRIMARY)
+              .padding({ left: 10, right: 10, top: 4, bottom: 4 })
+              .onClick(() => {
+                this.startEdit(item);
+              })
             Text('删除')
               .fontSize(12)
               .fontColor(COLOR_DANGER)
-              .padding({ left: 10, right: 4, top: 4, bottom: 4 })
+              .padding({ left: 4, right: 4, top: 4, bottom: 4 })
               .onClick(() => {
                 this.removeCategory(item);
               })
@@ -211,6 +251,12 @@ struct CategoryMgr {
         .width('100%')
         .padding({ top: 10, bottom: 10 })
         .alignItems(VerticalAlign.Center)
+        .onClick(() => {
+          // 整行可点：自定义分类点一下进入编辑，避免只有小文字才能点到
+          if (item.id > CATEGORY_SEEDS.length) {
+            this.startEdit(item);
+          }
+        })
       }, (item: CategoryItem) => `${item.id}-${item.name}`)
     }
     .width('100%')
@@ -219,10 +265,21 @@ struct CategoryMgr {
   @Builder
   addCard() {
     Column({ space: 12 }) {
-      Text('新增分类')
-        .fontSize(12)
-        .fontColor(COLOR_SUB)
-        .width('100%')
+      Row() {
+        Text(this.editingId > 0 ? '编辑分类' : '新增分类')
+          .fontSize(12)
+          .fontColor(COLOR_SUB)
+        Blank()
+        if (this.editingId > 0) {
+          Text('取消编辑')
+            .fontSize(12)
+            .fontColor(COLOR_SUB)
+            .onClick(() => {
+              this.cancelEdit();
+            })
+        }
+      }
+      .width('100%')
 
       Row({ space: 8 }) {
         Text(this.newIcon)
@@ -247,7 +304,7 @@ struct CategoryMgr {
             this.newName = value;
           })
 
-        Button('添加')
+        Button(this.editingId > 0 ? '保存' : '添加')
           .fontSize(13)
           .fontColor(Color.White)
           .backgroundColor(COLOR_PRIMARY)
@@ -268,25 +325,37 @@ struct CategoryMgr {
         .fontColor(COLOR_SUB)
         .width('100%')
 
-      Scroll() {
-        Row({ space: 8 }) {
-          ForEach(ICON_CHOICES, (icon: string) => {
-            Button(icon)
-              .fontSize(18)
-              .width(40)
-              .height(40)
-              .padding(0)
-              .backgroundColor(this.newIcon === icon ? '#DCE6FF' : '#F2F4F8')
-              .borderRadius(10)
-              .onClick(() => {
-                this.newIcon = icon;
-              })
-          }, (icon: string) => `${icon}-${this.newIcon === icon}`)
-        }
+      // 用固定列数的网格而不是横向 Scroll：点击区域更大，也不会被滚动手势吞掉点击
+      Column({ space: 8 }) {
+        ForEach(this.chunkIcons(ICON_CHOICES), (row: string[]) => {
+          Row({ space: 8 }) {
+            ForEach(row, (icon: string) => {
+              Button(icon)
+                .fontSize(18)
+                .width(40)
+                .height(40)
+                .padding(0)
+                .backgroundColor(this.newIcon === icon ? '#DCE6FF' : '#F2F4F8')
+                .borderColor(this.newIcon === icon ? COLOR_PRIMARY : '#00000000')
+                .borderWidth(1.5)
+                .borderRadius(10)
+                .onClick(() => {
+                  this.newIcon = icon;
+                  console.info(`[LedgerBook] category icon pick=${icon}`);
+                })
+            }, (icon: string) => `${icon}-${this.newIcon === icon}`)
+          }
+          .width('100%')
+        }, (row: string[]) => {
+          let key: string = '';
+          for (let i = 0; i < row.length; i++) {
+            key += `${row[i]}`;
+          }
+          return `icon-row-${key}-${this.newIcon}`;
+        })
       }
-      .scrollable(ScrollDirection.Horizontal)
-      .scrollBar(BarState.Off)
       .width('100%')
+      .alignItems(HorizontalAlign.Start)
     }
     .width('100%')
     .padding(16)
@@ -297,25 +366,30 @@ struct CategoryMgr {
   build() {
     Column() {
       this.topBar()
-      Column({ space: 12 }) {
-        this.typeSwitch()
-        Column() {
-          this.categoryList()
-          Text('自定义分类可以删除；已被账单使用的分类需先删掉相关账单')
-            .fontSize(11)
-            .fontColor(COLOR_SUB)
-            .margin({ top: 6, bottom: 4 })
+      // 分类多的时候新增区会被挤出屏幕，必须可滚动，否则图标选择器根本点不到
+      Scroll() {
+        Column({ space: 12 }) {
+          this.typeSwitch()
+          // 新增区放在列表上方：进来就能看到图标选择器，不用先滚动
+          this.addCard()
+          Column() {
+            this.categoryList()
+            Text('自定义分类可以删除；已被账单使用的分类需先删掉相关账单')
+              .fontSize(11)
+              .fontColor(COLOR_SUB)
+              .margin({ top: 6, bottom: 4 })
+          }
+          .width('100%')
+          .padding({ left: 14, right: 14, top: 6, bottom: 8 })
+          .backgroundColor(COLOR_CARD)
+          .borderRadius(16)
         }
         .width('100%')
-        .padding({ left: 14, right: 14, top: 6, bottom: 8 })
-        .backgroundColor(COLOR_CARD)
-        .borderRadius(16)
-
-        this.addCard()
+        .padding({ left: 16, right: 16, bottom: 24 })
       }
-      .width('100%')
       .layoutWeight(1)
-      .padding({ left: 16, right: 16, bottom: 12 })
+      .scrollBar(BarState.Off)
+      .align(Alignment.Top)
     }
     .width('100%')
     .height('100%')

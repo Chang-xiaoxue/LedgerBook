@@ -255,6 +255,30 @@ export class LedgerDb {
     return rowId;
   }
 
+  /** 修改自定义分类的名称和图标 */
+  static async updateCategory(context: common.Context | undefined, id: number, name: string,
+    icon: string): Promise<void> {
+    const store: relationalStore.RdbStore | undefined = await LedgerDb.storeOrMemory(context);
+    if (store === undefined) {
+      for (let i = 0; i < LedgerDb.memoryCategories.length; i++) {
+        if (LedgerDb.memoryCategories[i].id === id) {
+          LedgerDb.memoryCategories[i].name = name;
+          LedgerDb.memoryCategories[i].icon = icon;
+        }
+      }
+      LedgerDb.persistCategories();
+      for (let i = 0; i < LedgerDb.memoryBills.length; i++) {
+        if (LedgerDb.memoryBills[i].categoryId === id) {
+          LedgerDb.memoryBills[i].categoryName = name;
+          LedgerDb.memoryBills[i].icon = icon;
+        }
+      }
+      LedgerDb.persistMemory();
+      return;
+    }
+    await store.executeSql('UPDATE t_category SET name = ?, icon = ? WHERE id = ?', [name, icon, id]);
+  }
+
   /** 删除自定义分类；内置分类不允许删除 */
   static async deleteCategory(context: common.Context | undefined, id: number): Promise<void> {
     // 真机上分类自增 id 从 1 开始，前 CATEGORY_SEEDS.length 个就是内置分类

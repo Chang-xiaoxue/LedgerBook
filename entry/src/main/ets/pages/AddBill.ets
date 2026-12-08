@@ -419,10 +419,15 @@ struct AddBill {
       Text('分类')
         .fontSize(12)
         .fontColor(COLOR_SUB)
-      Text('管理')
-        .fontSize(12)
+      Button('管理')
+        .fontSize(11)
         .fontColor(COLOR_PRIMARY)
-        .margin({ left: 10 })
+        .backgroundColor('#EEF3FF')
+        .height(24)
+        .width(46)
+        .padding({ left: 0, right: 0 })
+        .borderRadius(12)
+        .margin({ left: 8 })
         .onClick(() => {
           this.goCategoryMgr();
         })
