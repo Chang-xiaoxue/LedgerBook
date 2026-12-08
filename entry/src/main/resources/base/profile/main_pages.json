@@ -5,6 +5,8 @@
     "pages/Stats",
     "pages/Budget",
     "pages/Search",
-    "pages/CategoryMgr"
+    "pages/CategoryMgr",
+    "pages/Login",
+    "pages/Register"
   ]
 }
