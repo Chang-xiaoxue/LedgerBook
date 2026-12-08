@@ -17,12 +17,6 @@ import {
 } from '../model/LedgerModel';
 import { LedgerDb } from '../db/LedgerDb';
 
-/** 环形图的一段弧线 */
-interface SegmentPath {
-  commands: string;
-  color: string;
-}
-
 /** 近 7 天柱状图的一根柱子 */
 interface BarItem {
   label: string;
@@ -43,6 +37,10 @@ struct Stats {
   @State shares: CategoryShare[] = [];
   @State bars: BarItem[] = [];
   @State loaded: boolean = false;
+  /** Canvas 2D 绘制环形图，避免 Path 命令被组件自动缩放导致形状失真 */
+  private canvasSettings: RenderingContextSettings = new RenderingContextSettings(true);
+  private canvasCtx: CanvasRenderingContext2D = new CanvasRenderingContext2D(this.canvasSettings);
+  private ringReady: boolean = false;
 
   aboutToAppear(): void {
     this.loadData();
@@ -104,6 +102,9 @@ struct Stats {
     }
     this.bars = this.buildWeekBars(weekBills);
     this.loaded = true;
+    if (this.ringReady) {
+      this.drawRing();
+    }
   }
 
   static summaryFromBills(bills: BillItem[]): MonthSummary {
@@ -213,42 +214,29 @@ struct Stats {
     return `${value.toFixed(0)}%`;
   }
 
-  /** 把各分类占比换算成环形图的弧线路径，从 12 点方向顺时针排布 */
-  buildRing(): SegmentPath[] {
-    const segments: SegmentPath[] = [];
+  /** 用 Canvas 2D 画环形图：占比换算成弧度，从 12 点方向顺时针排布 */
+  drawRing(): void {
+    const ctx: CanvasRenderingContext2D = this.canvasCtx;
+    ctx.clearRect(0, 0, RING_SIZE, RING_SIZE);
     const total: number = this.summary.expense;
     if (total <= 0 || this.shares.length === 0) {
-      return segments;
+      return;
     }
     const cx: number = RING_SIZE / 2;
     const cy: number = RING_SIZE / 2;
-    let angle: number = -90;
+    ctx.lineWidth = RING_WIDTH;
+    let start: number = -Math.PI / 2;
     for (let i = 0; i < this.shares.length; i++) {
-      const sweep: number = this.shares[i].amount / total * 360;
-      const color: string = RING_COLORS[i % RING_COLORS.length];
-      if (sweep >= 359) {
-        // 只有一个分类占满整圈，用两段半圆拼出完整圆环
-        segments.push({
-          commands: `M ${cx} ${cy - RING_RADIUS} A ${RING_RADIUS} ${RING_RADIUS} 0 1 1 ${cx} ${cy + RING_RADIUS}` +
-            ` A ${RING_RADIUS} ${RING_RADIUS} 0 1 1 ${cx} ${cy - RING_RADIUS}`,
-          color: color
-        });
-        angle += sweep;
+      const sweep: number = this.shares[i].amount / total * Math.PI * 2;
+      if (sweep <= 0) {
         continue;
       }
-      const a1: number = angle * Math.PI / 180;
-      const a2: number = (angle + sweep) * Math.PI / 180;
-      const x1: number = cx + RING_RADIUS * Math.cos(a1);
-      const y1: number = cy + RING_RADIUS * Math.sin(a1);
-      const x2: number = cx + RING_RADIUS * Math.cos(a2);
-      const y2: number = cy + RING_RADIUS * Math.sin(a2);
-      segments.push({
-        commands: `M ${x1.toFixed(2)} ${y1.toFixed(2)} A ${RING_RADIUS} ${RING_RADIUS} 0 0 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`,
-        color: color
-      });
-      angle += sweep;
+      ctx.beginPath();
+      ctx.arc(cx, cy, RING_RADIUS, start, start + sweep);
+      ctx.strokeStyle = RING_COLORS[i % RING_COLORS.length];
+      ctx.stroke();
+      start += sweep;
     }
-    return segments;
   }
 
   changeMonth(delta: number): void {
@@ -345,21 +333,13 @@ struct Stats {
   @Builder
   ringChart() {
     Stack() {
-      Shape() {
-        ForEach(this.buildRing(), (segment: SegmentPath) => {
-          Path()
-            .commands(segment.commands)
-            .stroke(segment.color)
-            .strokeWidth(RING_WIDTH)
-            .strokeLineCap(LineCapStyle.Butt)
-            .fillOpacity(0)
-        }, (segment: SegmentPath) => segment.commands)
-      }
-      // 关键：显式指定 viewPort，让所有弧线共用同一套 0~180 坐标系。
-      // 不给 viewPort 时，Path 会把自己的小弧线拉伸铺满整个组件，形状就乱了
-      .viewPort({ x: 0, y: 0, width: RING_SIZE, height: RING_SIZE })
-      .width(RING_SIZE)
-      .height(RING_SIZE)
+      Canvas(this.canvasCtx)
+        .width(RING_SIZE)
+        .height(RING_SIZE)
+        .onReady(() => {
+          this.ringReady = true;
+          this.drawRing();
+        })
 
       Column({ space: 2 }) {
         Text('总支出')

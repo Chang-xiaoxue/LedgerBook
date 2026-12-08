@@ -9,6 +9,8 @@ import {
   BillItem,
   BudgetRow,
   CategoryItem,
+  CategoryRow,
+  CUSTOM_CATEGORY_ID_BASE,
   CategorySeed,
   CategoryShare,
   MonthSummary,
@@ -73,7 +75,9 @@ export class LedgerDb {
   /** 内存模式下用于落盘的 JSON 文件路径（预览器专用，真机不会走到） */
   private static memoryFile: string | undefined = undefined;
   private static budgetFile: string | undefined = undefined;
+  private static categoryFile: string | undefined = undefined;
   private static memoryBudgets: BudgetRow[] = [];
+  private static memoryCategories: CategoryRow[] = [];
   private static diskLoaded: boolean = false;
 
   private static async getStore(context: common.Context): Promise<relationalStore.RdbStore> {
@@ -121,6 +125,7 @@ export class LedgerDb {
     }
     LedgerDb.memoryFile = `${context.filesDir}/preview_bills.json`;
     LedgerDb.budgetFile = `${context.filesDir}/preview_budget.json`;
+    LedgerDb.categoryFile = `${context.filesDir}/preview_categories.json`;
 
     const billText: string | undefined = LedgerDb.readText(LedgerDb.memoryFile);
     if (billText !== undefined) {
@@ -150,6 +155,17 @@ export class LedgerDb {
         console.info(`[LedgerBook] preview storage loaded budgets=${rows.length}`);
       } catch (err) {
         console.error(`[LedgerBook] preview budget parse failed: ${(err as Error).message}`);
+      }
+    }
+
+    const categoryText: string | undefined = LedgerDb.readText(LedgerDb.categoryFile);
+    if (categoryText !== undefined) {
+      try {
+        const rows: CategoryRow[] = JSON.parse(categoryText) as CategoryRow[];
+        LedgerDb.memoryCategories = rows;
+        console.info(`[LedgerBook] preview storage loaded categories=${rows.length}`);
+      } catch (err) {
+        console.error(`[LedgerBook] preview category parse failed: ${(err as Error).message}`);
       }
     }
   }
@@ -200,6 +216,86 @@ export class LedgerDb {
       return;
     }
     LedgerDb.writeText(path, JSON.stringify(LedgerDb.memoryBudgets));
+  }
+
+  private static persistCategories(): void {
+    const path: string | undefined = LedgerDb.categoryFile;
+    if (path === undefined) {
+      return;
+    }
+    LedgerDb.writeText(path, JSON.stringify(LedgerDb.memoryCategories));
+  }
+
+  /** 新增自定义分类，返回新 id */
+  static async insertCategory(context: common.Context | undefined, name: string, icon: string,
+    type: number): Promise<number> {
+    const store: relationalStore.RdbStore | undefined = await LedgerDb.storeOrMemory(context);
+    if (store === undefined) {
+      let maxId: number = CUSTOM_CATEGORY_ID_BASE;
+      for (let i = 0; i < LedgerDb.memoryCategories.length; i++) {
+        if (LedgerDb.memoryCategories[i].id > maxId) {
+          maxId = LedgerDb.memoryCategories[i].id;
+        }
+      }
+      const id: number = maxId + 1;
+      LedgerDb.memoryCategories.push({ id: id, name: name, icon: icon, type: type });
+      LedgerDb.persistCategories();
+      return id;
+    }
+    const values: relationalStore.ValuesBucket = {
+      'name': name,
+      'type': type,
+      'icon': icon,
+      'sort': 0
+    };
+    const rowId: number = await store.insert('t_category', values);
+    if (rowId < 0) {
+      throw new Error('insert category failed');
+    }
+    return rowId;
+  }
+
+  /** 删除自定义分类；内置分类不允许删除 */
+  static async deleteCategory(context: common.Context | undefined, id: number): Promise<void> {
+    // 真机上分类自增 id 从 1 开始，前 CATEGORY_SEEDS.length 个就是内置分类
+    if (id <= CATEGORY_SEEDS.length) {
+      throw new Error('内置分类不可删除');
+    }
+    const store: relationalStore.RdbStore | undefined = await LedgerDb.storeOrMemory(context);
+    if (store === undefined) {
+      const remain: CategoryRow[] = [];
+      for (let i = 0; i < LedgerDb.memoryCategories.length; i++) {
+        if (LedgerDb.memoryCategories[i].id !== id) {
+          remain.push(LedgerDb.memoryCategories[i]);
+        }
+      }
+      LedgerDb.memoryCategories = remain;
+      LedgerDb.persistCategories();
+      return;
+    }
+    await store.executeSql('DELETE FROM t_category WHERE id = ?', [id]);
+  }
+
+  /** 统计某个分类下已有多少条账单，用于删除前校验 */
+  static async countBillsByCategory(context: common.Context | undefined, categoryId: number): Promise<number> {
+    const store: relationalStore.RdbStore | undefined = await LedgerDb.storeOrMemory(context);
+    if (store === undefined) {
+      let count: number = 0;
+      for (let i = 0; i < LedgerDb.memoryBills.length; i++) {
+        if (LedgerDb.memoryBills[i].categoryId === categoryId) {
+          count++;
+        }
+      }
+      return count;
+    }
+    const resultSet: relationalStore.ResultSet =
+      await store.querySql('SELECT COUNT(*) AS c FROM t_bill WHERE category_id = ?', [categoryId]);
+    let count: number = 0;
+    if (resultSet.goToFirstRow()) {
+      count = resultSet.getLong(resultSet.getColumnIndex('c'));
+    }
+    resultSet.close();
+    return count;
   }
 
   /** 查询某个月的预算金额，未设置返回 0 */
@@ -378,6 +474,12 @@ export class LedgerDb {
       for (let i = 0; i < CATEGORY_SEEDS.length; i++) {
         if (CATEGORY_SEEDS[i].type === type) {
           list.push({ id: i + 1, name: CATEGORY_SEEDS[i].name, icon: CATEGORY_SEEDS[i].icon });
+        }
+      }
+      for (let i = 0; i < LedgerDb.memoryCategories.length; i++) {
+        const row: CategoryRow = LedgerDb.memoryCategories[i];
+        if (row.type === type) {
+          list.push({ id: row.id, name: row.name, icon: row.icon });
         }
       }
       return list;

@@ -56,6 +56,11 @@ struct AddBill {
     this.loadAccounts();
   }
 
+  /** 从分类管理返回时刷新分类，新增/删除的分类立即生效 */
+  onPageShow(): void {
+    this.loadCategories();
+  }
+
   /** 编辑模式：直接用首页传过来的账单字段回填表单，不再查库 */
   applyEditParams(): void {
     let params: EditParams | undefined = undefined;
@@ -119,13 +124,23 @@ struct AddBill {
       console.info(`[LedgerBook] db categories=${list.length}`);
       if (list.length > 0) {
         this.categories = list;
-        if (this.categoryId < 0) {
+        let exists: boolean = false;
+        for (let i = 0; i < list.length; i++) {
+          if (list[i].id === this.categoryId) {
+            exists = true;
+          }
+        }
+        if (!exists) {
           this.categoryId = list[0].id;
         }
       }
     } catch (err) {
       // 已用预置数据兜底，这里不再打扰用户
     }
+  }
+
+  goCategoryMgr(): void {
+    router.pushUrl({ url: 'pages/CategoryMgr', params: { type: this.billType } });
   }
 
   async loadAccounts(): Promise<void> {
@@ -404,6 +419,13 @@ struct AddBill {
       Text('分类')
         .fontSize(12)
         .fontColor(COLOR_SUB)
+      Text('管理')
+        .fontSize(12)
+        .fontColor(COLOR_PRIMARY)
+        .margin({ left: 10 })
+        .onClick(() => {
+          this.goCategoryMgr();
+        })
       Blank()
       Text(`已选 ${this.selectedCategoryName()}`)
         .fontSize(12)
@@ -451,7 +473,14 @@ struct AddBill {
           }, (item: CategoryItem) => `${item.id}`)
         }
         .width('100%')
-      }, (row: CategoryItem[], rowIndex: number) => `category-row-${rowIndex}`)
+      }, (row: CategoryItem[], rowIndex: number) => {
+        // 行 key 必须包含该行分类 id：只按行号做 key 时，新增分类不会触发该行重建
+        let ids: string = '';
+        for (let i = 0; i < row.length; i++) {
+          ids += `${row[i].id}-`;
+        }
+        return `category-row-${rowIndex}-${ids}`;
+      })
 
       if (this.categories.length === 0) {
         Text('分类数据未加载成功')

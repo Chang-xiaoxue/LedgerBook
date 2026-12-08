@@ -4,6 +4,7 @@
     "pages/AddBill",
     "pages/Stats",
     "pages/Budget",
-    "pages/Search"
+    "pages/Search",
+    "pages/CategoryMgr"
   ]
 }

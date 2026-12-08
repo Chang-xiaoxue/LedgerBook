@@ -34,15 +34,37 @@ struct SearchPage {
 
   aboutToAppear(): void {
     this.buildCategories();
+    this.loadCategories();
     this.loadAllBills();
   }
 
+  /** 内置分类先铺出来，数据库可用时再补上自定义分类 */
   buildCategories(): void {
     const list: CategoryItem[] = [];
     for (let i = 0; i < CATEGORY_SEEDS.length; i++) {
       list.push({ id: i + 1, name: CATEGORY_SEEDS[i].name, icon: CATEGORY_SEEDS[i].icon });
     }
     this.categories = list;
+  }
+
+  async loadCategories(): Promise<void> {
+    try {
+      const context = this.obtainContext();
+      const expense: CategoryItem[] = await LedgerDb.queryCategories(context, TYPE_EXPENSE);
+      const income: CategoryItem[] = await LedgerDb.queryCategories(context, TYPE_INCOME);
+      const list: CategoryItem[] = [];
+      for (let i = 0; i < expense.length; i++) {
+        list.push(expense[i]);
+      }
+      for (let i = 0; i < income.length; i++) {
+        list.push(income[i]);
+      }
+      if (list.length > 0) {
+        this.categories = list;
+      }
+    } catch (err) {
+      console.error(`[LedgerBook] search categories failed: ${(err as Error).message}`);
+    }
   }
 
   obtainContext(): common.UIAbilityContext | undefined {

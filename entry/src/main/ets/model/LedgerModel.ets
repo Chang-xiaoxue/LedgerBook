@@ -70,6 +70,17 @@ export interface BudgetRow {
   amount: number;
 }
 
+/** 分类行，带收支类型；id 小于 100 的是内置分类 */
+export interface CategoryRow {
+  id: number;
+  name: string;
+  icon: string;
+  type: number;
+}
+
+/** 内置分类的 id 上界，自定义分类从 100 起 */
+export const CUSTOM_CATEGORY_ID_BASE: number = 100;
+
 /** 环形图配色，按占比从大到小依次取用 */
 export const RING_COLORS: string[] = [
   '#3B6EF6', '#F2994A', '#27AE60', '#9B51E0', '#EB5757',
