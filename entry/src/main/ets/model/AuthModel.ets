@@ -72,3 +72,10 @@ export class EmailUtil {
     return new RegExp('^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$').test(email.trim());
   }
 }
+
+/** 手机号校验，规则与服务端 src/server.js 的 PHONE_RE 保持一致 */
+export class PhoneUtil {
+  static isValid(phone: string): boolean {
+    return new RegExp('^1[3-9]\\d{9}$').test(phone.trim());
+  }
+}

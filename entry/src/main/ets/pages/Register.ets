@@ -3,6 +3,7 @@ import { promptAction, router } from '@kit.ArkUI';
 import { AuthApi, AuthResult, AuthStore } from '../service/AuthApi';
 import {
   EmailUtil,
+  PhoneUtil,
   PasswordUtil,
   PWD_INVALID,
   PWD_WEAK,
@@ -22,6 +23,7 @@ import {
 @Component
 struct Register {
   @State email: string = '';
+  @State phone: string = '';
   @State code: string = '';
   @State password: string = '';
   @State submitting: boolean = false;
@@ -93,6 +95,11 @@ struct Register {
       this.errorText = '请输入正确的邮箱地址';
       return;
     }
+    const phone: string = this.phone.trim();
+    if (!PhoneUtil.isValid(phone)) {
+      this.errorText = '请输入正确的 11 位手机号';
+      return;
+    }
     if (this.code.trim().length !== 6) {
       this.errorText = '请输入 6 位验证码';
       return;
@@ -104,7 +111,7 @@ struct Register {
     this.submitting = true;
     this.errorText = '';
     try {
-      const result: AuthResult = await AuthApi.register(email, this.code.trim(), this.password);
+      const result: AuthResult = await AuthApi.register(email, phone, this.code.trim(), this.password);
       if (!result.ok) {
         this.errorText = result.message;
         promptAction.showToast({ message: result.message });
@@ -193,6 +200,18 @@ struct Register {
             this.email = value;
           })
 
+        TextInput({ text: this.phone, placeholder: '手机号' })
+          .type(InputType.PhoneNumber)
+          .maxLength(11)
+          .fontSize(14)
+          .backgroundColor('#F2F4F8')
+          .borderRadius(10)
+          .height(46)
+          .padding({ left: 12, right: 12 })
+          .onChange((value: string) => {
+            this.phone = value;
+          })
+
         Row({ space: 8 }) {
           TextInput({ text: this.code, placeholder: '6 位验证码' })
             .type(InputType.Number)
@@ -259,7 +278,7 @@ struct Register {
       .backgroundColor(COLOR_CARD)
       .borderRadius(16)
 
-      Text('注册需要邮箱验证码；密码只会以加盐哈希形式保存在服务端数据库')
+      Text('注册需要邮箱验证码；手机号用于登录，密码只会以加盐哈希形式保存在服务端数据库')
         .fontSize(11)
         .fontColor(COLOR_SUB)
         .width('100%')

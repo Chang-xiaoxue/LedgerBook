@@ -11,8 +11,10 @@ const KEY_EMAIL: string = 'email';
 export interface AuthData {
   token?: string;
   email?: string;
+  phone?: string;
   sent?: boolean;
   delivered?: boolean;
+  reset?: boolean;
 }
 
 export interface AuthResult {
@@ -76,16 +78,24 @@ export class AuthApi {
     };
   }
 
-  static async sendCode(email: string): Promise<AuthResult> {
-    return AuthApi.post('/api/auth/send-code', JSON.stringify({ 'email': email }));
+  /** purpose: register 注册验证码；reset 忘记密码验证码 */
+  static async sendCode(email: string, purpose: string = 'register'): Promise<AuthResult> {
+    return AuthApi.post('/api/auth/send-code',
+      JSON.stringify({ 'email': email, 'purpose': purpose }));
   }
 
-  static async register(email: string, code: string, password: string): Promise<AuthResult> {
+  static async register(email: string, phone: string, code: string, password: string): Promise<AuthResult> {
     return AuthApi.post('/api/auth/register',
-      JSON.stringify({ 'email': email, 'code': code, 'password': password }));
+      JSON.stringify({ 'email': email, 'phone': phone, 'code': code, 'password': password }));
   }
 
-  static async login(email: string, password: string): Promise<AuthResult> {
-    return AuthApi.post('/api/auth/login', JSON.stringify({ 'email': email, 'password': password }));
+  /** 账号支持邮箱或手机号 */
+  static async login(account: string, password: string): Promise<AuthResult> {
+    return AuthApi.post('/api/auth/login', JSON.stringify({ 'account': account, 'password': password }));
+  }
+
+  static async resetPassword(email: string, code: string, password: string): Promise<AuthResult> {
+    return AuthApi.post('/api/auth/reset-password',
+      JSON.stringify({ 'email': email, 'code': code, 'password': password }));
   }
 }

@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit';
 import { promptAction, router } from '@kit.ArkUI';
 import { AuthApi, AuthResult, AuthStore } from '../service/AuthApi';
-import { EmailUtil } from '../model/AuthModel';
+import { EmailUtil, PhoneUtil } from '../model/AuthModel';
 import {
   COLOR_PRIMARY,
   COLOR_TEXT,
@@ -14,7 +14,8 @@ import {
 @Entry
 @Component
 struct Login {
-  @State email: string = '';
+  /** 账号：邮箱或手机号 */
+  @State account: string = '';
   @State password: string = '';
   @State submitting: boolean = false;
   @State errorText: string = '';
@@ -48,9 +49,9 @@ struct Login {
   }
 
   async doLogin(): Promise<void> {
-    const email: string = this.email.trim();
-    if (!EmailUtil.isValid(email)) {
-      this.errorText = '请输入正确的邮箱地址';
+    const account: string = this.account.trim();
+    if (!EmailUtil.isValid(account) && !PhoneUtil.isValid(account)) {
+      this.errorText = '请输入正确的邮箱或手机号';
       return;
     }
     if (this.password.length === 0) {
@@ -60,7 +61,7 @@ struct Login {
     this.submitting = true;
     this.errorText = '';
     try {
-      const result: AuthResult = await AuthApi.login(email, this.password);
+      const result: AuthResult = await AuthApi.login(account, this.password);
       if (!result.ok) {
         this.errorText = result.message;
         promptAction.showToast({ message: result.message });
@@ -95,15 +96,15 @@ struct Login {
       .padding({ top: 96, bottom: 32 })
 
       Column({ space: 14 }) {
-        TextInput({ text: this.email, placeholder: '邮箱地址' })
-          .type(InputType.Email)
+        TextInput({ text: this.account, placeholder: '邮箱或手机号' })
+          .type(InputType.Normal)
           .fontSize(14)
           .backgroundColor('#F2F4F8')
           .borderRadius(10)
           .height(46)
           .padding({ left: 12, right: 12 })
           .onChange((value: string) => {
-            this.email = value;
+            this.account = value;
           })
 
         TextInput({ text: this.password, placeholder: '密码' })
@@ -135,6 +136,17 @@ struct Login {
           .onClick(() => {
             this.doLogin();
           })
+
+        Row() {
+          Blank()
+          Text('忘记密码？')
+            .fontSize(13)
+            .fontColor(COLOR_PRIMARY)
+            .onClick(() => {
+              router.pushUrl({ url: 'pages/ResetPassword' });
+            })
+        }
+        .width('100%')
       }
       .width('100%')
       .padding(16)

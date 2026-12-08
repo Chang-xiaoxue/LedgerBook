@@ -16,7 +16,6 @@ import {
   COLOR_INCOME
 } from '../model/LedgerModel';
 import { LedgerDb } from '../db/LedgerDb';
-import { AuthStore } from '../service/AuthApi';
 
 @Entry
 @Component
@@ -27,11 +26,9 @@ struct Index {
   @State summary: MonthSummary = { expense: 0, income: 0, balance: 0 };
   @State budget: number = 0;
   @State loaded: boolean = false;
-  @State userEmail: string = '';
 
   aboutToAppear(): void {
     this.loadData();
-    this.loadUser();
   }
 
   onPageShow(): void {
@@ -119,47 +116,9 @@ struct Index {
     router.pushUrl({ url: 'pages/Search' });
   }
 
-  async loadUser(): Promise<void> {
-    const context = this.obtainContext();
-    if (context === undefined) {
-      return;
-    }
-    try {
-      this.userEmail = await AuthStore.email(context);
-    } catch (err) {
-      console.error(`[LedgerBook] read email failed: ${(err as Error).message}`);
-    }
-  }
-
-  /** 账号面板：显示当前邮箱并提供退出登录 */
-  showAccount(): void {
-    AlertDialog.show({
-      title: '当前账号',
-      message: this.userEmail.length > 0 ? this.userEmail : '未登录',
-      autoCancel: true,
-      alignment: DialogAlignment.Center,
-      primaryButton: {
-        value: '关闭',
-        action: () => {
-        }
-      },
-      secondaryButton: {
-        value: '退出登录',
-        fontColor: COLOR_DANGER,
-        action: () => {
-          this.logout();
-        }
-      }
-    });
-  }
-
-  async logout(): Promise<void> {
-    const context = this.obtainContext();
-    if (context !== undefined) {
-      await AuthStore.clear(context);
-    }
-    console.info('[LedgerBook] logout');
-    router.replaceUrl({ url: 'pages/Login' });
+  /** 个人信息与退出登录都在该页面 */
+  goProfile(): void {
+    router.pushUrl({ url: 'pages/Profile' });
   }
 
   goBudget(): void {
@@ -282,7 +241,7 @@ struct Index {
           .fontColor(COLOR_SUB)
           .padding({ left: 4, right: 12, top: 6, bottom: 6 })
           .onClick(() => {
-            this.showAccount();
+            this.goProfile();
           })
       }
     }
