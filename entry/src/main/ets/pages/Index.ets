@@ -64,7 +64,7 @@ struct Index {
       console.info(`[LedgerBook] home bills=${bills.length} groups=${this.groups.length} ` +
         `expense=${this.summary.expense} budget=${this.budget}`);
     } catch (err) {
-      promptAction.showToast({ message: '数据加载失败' });
+      promptAction.showToast({ message: `数据加载失败：${(err as Error).message}` });
     }
     this.loaded = true;
   }

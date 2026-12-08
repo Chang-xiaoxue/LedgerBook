@@ -250,7 +250,7 @@ struct AddBill {
       }
       router.back();
     } catch (err) {
-      promptAction.showToast({ message: '保存失败，请重试' });
+      promptAction.showToast({ message: `保存失败：${(err as Error).message}` });
       this.submitting = false;
       return;
     }
