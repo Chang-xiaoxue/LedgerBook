@@ -10,3 +10,8 @@
 /.clang-tidy
 **/.test
 /.appanalyzer
+
+# 后端：依赖、数据库、环境变量均不入库
+/server/node_modules
+/server/data
+/server/.env
