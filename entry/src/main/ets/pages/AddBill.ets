@@ -1,5 +1,9 @@
 import { promptAction, router } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
+import { photoAccessHelper } from '@kit.MediaLibraryKit';
+import { image } from '@kit.ImageKit';
+import { fileIo as fs } from '@kit.CoreFileKit';
+import { buffer as BufferUtil } from '@kit.ArkTS';
 import {
   AccountItem,
   BillDraft,
@@ -15,7 +19,8 @@ import {
   COLOR_TEXT,
   COLOR_SUB,
   COLOR_BG,
-  COLOR_CARD
+  COLOR_CARD,
+  COLOR_DANGER
 } from '../model/LedgerModel';
 import { LedgerDb } from '../db/LedgerDb';
 
@@ -41,6 +46,8 @@ struct AddBill {
   @State accountId: number = -1;
   @State billDate: number = Date.now();
   @State remark: string = '';
+  /** 账单照片 data URL，空串表示没有照片 */
+  @State photo: string = '';
   @State submitting: boolean = false;
   /** -1 表示新增，其余为正在编辑的账单 id */
   @State editId: number = -1;
@@ -79,7 +86,60 @@ struct AddBill {
     this.accountId = params.accountId === undefined ? -1 : params.accountId;
     this.billDate = params.date === undefined ? Date.now() : params.date;
     this.remark = params.remark === undefined ? '' : params.remark;
+    this.loadPhoto();
     console.info(`[LedgerBook] edit mode id=${this.editId} categoryId=${this.categoryId}`);
+  }
+
+  /** 编辑模式：照片不进列表接口，这里再按 id 单独取一次 */
+  async loadPhoto(): Promise<void> {
+    if (this.editId < 0) {
+      return;
+    }
+    try {
+      const context = this.obtainContext();
+      const data: string = await LedgerDb.queryBillImage(context, this.editId);
+      this.photo = data;
+    } catch (err) {
+      // 没有照片或取图失败时不打扰用户，按无照片处理
+    }
+  }
+
+  /** 从相册选一张照片，长边压到 720 存为 JPEG，再转 base64 */
+  async pickPhoto(): Promise<void> {
+    try {
+      const picker: photoAccessHelper.PhotoViewPicker = new photoAccessHelper.PhotoViewPicker();
+      const result: photoAccessHelper.PhotoSelectResult = await picker.select({
+        MIMEType: photoAccessHelper.PhotoViewMIMETypes.IMAGE_TYPE,
+        maxSelectNumber: 1
+      });
+      if (result.photoUris.length === 0) {
+        return;
+      }
+      const file: fs.File = fs.openSync(result.photoUris[0], fs.OpenMode.READ_ONLY);
+      const source: image.ImageSource = image.createImageSource(file.fd);
+      const info: image.ImageInfo = await source.getImageInfo();
+      const maxSide: number = 720;
+      const longSide: number = Math.max(info.size.width, info.size.height);
+      const scale: number = longSide > maxSide ? maxSide / longSide : 1;
+      const pixelMap: image.PixelMap = await source.createPixelMap({
+        desiredSize: {
+          width: Math.max(1, Math.round(info.size.width * scale)),
+          height: Math.max(1, Math.round(info.size.height * scale))
+        }
+      });
+      const packer: image.ImagePacker = image.createImagePacker();
+      const buffer: ArrayBuffer = await packer.packing(pixelMap, { format: 'image/jpeg', quality: 60 });
+      fs.closeSync(file);
+      await pixelMap.release();
+      await source.release();
+      await packer.release();
+      const base64: string = BufferUtil.from(buffer).toString('base64');
+      this.photo = `data:image/jpeg;base64,${base64}`;
+      console.info(`[LedgerBook] bill photo picked length=${base64.length}`);
+    } catch (err) {
+      console.error(`[LedgerBook] pick photo failed: ${(err as Error).message}`);
+      promptAction.showToast({ message: '选择照片失败，请重试' });
+    }
   }
 
   /** 用预置分类填充当前收支类型的可选项 */
@@ -239,7 +299,8 @@ struct AddBill {
         categoryId: this.categoryId,
         accountId: this.accountId,
         date: this.billDate,
-        remark: this.remark.trim()
+        remark: this.remark.trim(),
+        image: this.photo
       };
       if (this.editId >= 0) {
         await LedgerDb.updateBill(context, this.editId, draft);
@@ -400,6 +461,58 @@ struct AddBill {
     }
     .width('100%')
     .margin({ top: 8 })
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  /** 账单照片：一张，点图更换，下方可删除 */
+  @Builder
+  photoSection() {
+    Column({ space: 8 }) {
+      if (this.photo.length > 0) {
+        Image(this.photo)
+          .width('100%')
+          .height(150)
+          .objectFit(ImageFit.Cover)
+          .borderRadius(10)
+          .onClick(() => {
+            this.pickPhoto();
+          })
+
+        Row({ space: 18 }) {
+          Text('更换照片')
+            .fontSize(12)
+            .fontColor(COLOR_PRIMARY)
+            .onClick(() => {
+              this.pickPhoto();
+            })
+          Text('删除照片')
+            .fontSize(12)
+            .fontColor(COLOR_DANGER)
+            .onClick(() => {
+              this.photo = '';
+            })
+        }
+        .width('100%')
+      } else {
+        Column({ space: 4 }) {
+          Text('＋')
+            .fontSize(22)
+            .fontColor(COLOR_SUB)
+          Text('添加照片（选填）')
+            .fontSize(12)
+            .fontColor(COLOR_SUB)
+        }
+        .width('100%')
+        .height(96)
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor('#F2F4F8')
+        .borderRadius(10)
+        .onClick(() => {
+          this.pickPhoto();
+        })
+      }
+    }
+    .width('100%')
     .alignItems(HorizontalAlign.Start)
   }
 
@@ -577,6 +690,8 @@ struct AddBill {
                 this.remark = value;
               })
             this.quickRemarks()
+            this.sectionTitle('照片')
+            this.photoSection()
             this.dateRow()
           }
           .width('100%')

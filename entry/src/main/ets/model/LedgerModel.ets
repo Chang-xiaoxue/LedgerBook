@@ -14,6 +14,8 @@ export interface BillDraft {
   accountId: number;
   date: number;
   remark: string;
+  /** 账单照片，data URL；空串表示没有照片 */
+  image: string;
 }
 
 /** 明细列表展示用的账单（已关联分类与账户名称） */
@@ -28,6 +30,8 @@ export interface BillItem {
   accountName: string;
   date: number;
   remark: string;
+  /** 是否带照片：列表不返回图片本体，进详情再单独取 */
+  hasImage: boolean;
 }
 
 /** 月度汇总 */

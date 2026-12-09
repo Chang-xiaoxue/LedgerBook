@@ -95,7 +95,8 @@ export class LedgerDb {
       'categoryId': bill.categoryId,
       'accountId': bill.accountId,
       'date': bill.date,
-      'remark': bill.remark
+      'remark': bill.remark,
+      'image': bill.image
     }));
   }
 
@@ -106,8 +107,14 @@ export class LedgerDb {
       'categoryId': bill.categoryId,
       'accountId': bill.accountId,
       'date': bill.date,
-      'remark': bill.remark
+      'remark': bill.remark,
+      'image': bill.image
     }));
+  }
+
+  /** 读取单笔账单的照片，编辑页回填用 */
+  static async queryBillImage(context: common.Context | undefined, id: number): Promise<string> {
+    return await LedgerApi.billImage(context, id);
   }
 
   static async deleteBill(context: common.Context | undefined, id: number): Promise<void> {

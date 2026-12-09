@@ -385,11 +385,19 @@ struct Index {
           .fontSize(15)
           .fontColor(COLOR_TEXT)
           .fontWeight(FontWeight.Medium)
-        Text(item.remark.length > 0 ? item.remark : item.accountName)
-          .fontSize(11)
-          .fontColor(COLOR_SUB)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Row({ space: 4 }) {
+          Text(item.remark.length > 0 ? item.remark : item.accountName)
+            .fontSize(11)
+            .fontColor(COLOR_SUB)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          if (item.hasImage) {
+            Text('📷')
+              .fontSize(11)
+          }
+        }
+        .width('100%')
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
@@ -445,7 +453,7 @@ struct Index {
             }
             .swipeAction({ end: this.deleteAction(item) })
           }, // key 必须带上金额/分类/备注：只用 id 时内容变了 key 没变，ArkUI 会复用旧节点不刷新
-          (item: BillItem) => `${item.id}-${item.amount}-${item.categoryId}-${item.remark}`)
+          (item: BillItem) => `${item.id}-${item.amount}-${item.categoryId}-${item.remark}-${item.hasImage ? 1 : 0}`)
         }
       }, // 分组 key 同样要带上条目数与合计，否则分组子树整体不会重建
       (group: DayGroup) => `${group.key}-${group.items.length}-${group.totalText}`)

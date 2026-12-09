@@ -43,6 +43,7 @@ const SQL_TABLES = [
     'account_id INTEGER NOT NULL, ' +
     'date INTEGER NOT NULL, ' +
     'remark TEXT NOT NULL DEFAULT \'\', ' +
+    'image TEXT NOT NULL DEFAULT \'\', ' +
     'created_at INTEGER NOT NULL)',
   'CREATE INDEX IF NOT EXISTS idx_bills_user_date ON bills (user_id, date)',
   'CREATE TABLE IF NOT EXISTS categories (' +
@@ -63,6 +64,18 @@ const SQL_TABLES = [
 function initTables(db) {
   for (let i = 0; i < SQL_TABLES.length; i++) {
     db.exec(SQL_TABLES[i]);
+  }
+  // 老库升级：bills 早期没有 image 列，缺列时补上
+  const columns = db.prepare('PRAGMA table_info(bills)').all();
+  let hasImage = false;
+  for (let i = 0; i < columns.length; i++) {
+    if (columns[i].name === 'image') {
+      hasImage = true;
+    }
+  }
+  if (!hasImage) {
+    db.exec('ALTER TABLE bills ADD COLUMN image TEXT NOT NULL DEFAULT \'\'');
+    console.log('[ledger] bills 表已补充 image 列');
   }
 }
 
@@ -88,6 +101,24 @@ function toInt(value) {
     return null;
   }
   return num;
+}
+
+/** 账单照片以 data URL 形式提交，限制文本长度约 700KB（约 500KB 图片） */
+const IMAGE_MAX_LENGTH = 700 * 1024;
+
+/** 返回 '' 表示没有照片，null 表示格式不合法或过大 */
+function toImage(value) {
+  if (value === undefined || value === null) {
+    return '';
+  }
+  const text = String(value).trim();
+  if (text.length === 0) {
+    return '';
+  }
+  if (text.indexOf('data:image/') !== 0 || text.length > IMAGE_MAX_LENGTH) {
+    return null;
+  }
+  return text;
 }
 
 /** 内置分类与自定义分类合并后的元信息 */
@@ -132,7 +163,8 @@ module.exports = function createLedgerRouter(db, authUser) {
       return fail(res, 400, '时间区间不合法');
     }
     const rows = db.prepare(
-      'SELECT id, amount, type, category_id, account_id, date, remark FROM bills ' +
+      'SELECT id, amount, type, category_id, account_id, date, remark, ' +
+      '(image <> \'\') AS has_image FROM bills ' +
       'WHERE user_id = ? AND date >= ? AND date < ? ORDER BY date DESC, id DESC'
     ).all(req.userId, start, end);
     const list = rows.map((row) => {
@@ -147,7 +179,8 @@ module.exports = function createLedgerRouter(db, authUser) {
         accountId: row.account_id,
         accountName: accountName(row.account_id),
         date: row.date,
-        remark: row.remark
+        remark: row.remark,
+        hasImage: row.has_image === 1
       };
     });
     return ok(res, { bills: list });
@@ -161,13 +194,18 @@ module.exports = function createLedgerRouter(db, authUser) {
     const accountId = toInt(req.body.accountId);
     const date = toInt(req.body.date);
     const remark = String(req.body.remark || '');
+    const image = toImage(req.body.image);
     if (amount === null || type === null || categoryId === null || accountId === null || date === null) {
       return fail(res, 400, '账单参数不完整');
     }
+    if (image === null) {
+      return fail(res, 400, '照片格式不正确或超过大小限制');
+    }
     const info = db.prepare(
-      'INSERT INTO bills (user_id, amount, type, category_id, account_id, date, remark, created_at) ' +
-      'VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(req.userId, amount, type, categoryId, accountId, date, remark, Date.now());
+      'INSERT INTO bills (user_id, amount, type, category_id, account_id, date, remark, image, created_at) ' +
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    ).run(req.userId, amount, type, categoryId, accountId, date, remark, image, Date.now());
+    console.log(`[ledger] 新增账单 user=${req.userId} id=${Number(info.lastInsertRowid)} image=${image.length}`);
     return ok(res, { id: Number(info.lastInsertRowid) });
   });
 
@@ -180,14 +218,28 @@ module.exports = function createLedgerRouter(db, authUser) {
     const accountId = toInt(req.body.accountId);
     const date = toInt(req.body.date);
     const remark = String(req.body.remark || '');
+    // 编辑时未提交 image 表示不动原照片，提交空串表示删除照片
+    const hasImageField = req.body.image !== undefined;
+    const image = toImage(req.body.image);
     if (id === null || amount === null || type === null || categoryId === null ||
       accountId === null || date === null) {
       return fail(res, 400, '账单参数不完整');
     }
-    const info = db.prepare(
-      'UPDATE bills SET amount = ?, type = ?, category_id = ?, account_id = ?, date = ?, remark = ? ' +
-      'WHERE id = ? AND user_id = ?'
-    ).run(amount, type, categoryId, accountId, date, remark, id, req.userId);
+    if (image === null) {
+      return fail(res, 400, '照片格式不正确或超过大小限制');
+    }
+    let info = null;
+    if (hasImageField) {
+      info = db.prepare(
+        'UPDATE bills SET amount = ?, type = ?, category_id = ?, account_id = ?, date = ?, remark = ?, image = ? ' +
+        'WHERE id = ? AND user_id = ?'
+      ).run(amount, type, categoryId, accountId, date, remark, image, id, req.userId);
+    } else {
+      info = db.prepare(
+        'UPDATE bills SET amount = ?, type = ?, category_id = ?, account_id = ?, date = ?, remark = ? ' +
+        'WHERE id = ? AND user_id = ?'
+      ).run(amount, type, categoryId, accountId, date, remark, id, req.userId);
+    }
     if (info.changes === 0) {
       return fail(res, 404, '账单不存在');
     }
@@ -202,6 +254,19 @@ module.exports = function createLedgerRouter(db, authUser) {
     }
     db.prepare('DELETE FROM bills WHERE id = ? AND user_id = ?').run(id, req.userId);
     return ok(res, { deleted: true });
+  });
+
+  /** 单笔账单的照片：列表接口不返回大字段，进详情/编辑时单独取 */
+  router.get('/bills/:id/image', (req, res) => {
+    const id = toInt(req.params.id);
+    if (id === null) {
+      return fail(res, 400, '账单 id 不合法');
+    }
+    const row = db.prepare('SELECT image FROM bills WHERE id = ? AND user_id = ?').get(id, req.userId);
+    if (!row) {
+      return fail(res, 404, '账单不存在');
+    }
+    return ok(res, { image: row.image });
   });
 
   /** 月度汇总 */

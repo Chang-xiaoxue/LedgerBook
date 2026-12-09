@@ -40,6 +40,10 @@ interface AmountData {
   amount: number;
 }
 
+interface ImageData {
+  image: string;
+}
+
 /**
  * 账本接口客户端：所有账单、分类、预算都通过服务端数据库读写，
  * token 从本地登录态取出，服务端据此隔离不同用户的数据。
@@ -104,6 +108,14 @@ export class LedgerApi {
 
   static async deleteBill(context: common.Context | undefined, id: number): Promise<void> {
     await LedgerApi.send(context, http.RequestMethod.DELETE, `/api/ledger/bills/${id}`, '');
+  }
+
+  /** 单笔账单的照片（data URL），没有照片时为空串 */
+  static async billImage(context: common.Context | undefined, id: number): Promise<string> {
+    const text: string = await LedgerApi.send(context, http.RequestMethod.GET,
+      `/api/ledger/bills/${id}/image`, '');
+    const parsed: Envelope<ImageData> = JSON.parse(text) as Envelope<ImageData>;
+    return parsed.data.image;
   }
 
   static async summary(context: common.Context | undefined, start: number, end: number): Promise<MonthSummary> {
