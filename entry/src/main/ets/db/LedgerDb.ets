@@ -7,6 +7,7 @@ import {
   CategoryShare,
   CUSTOM_CATEGORY_ID_BASE,
   MonthSummary,
+  TrendPoint,
   ACCOUNT_SEEDS
 } from '../model/LedgerModel';
 import { LedgerApi } from '../service/LedgerApi';
@@ -86,6 +87,12 @@ export class LedgerDb {
   static async queryCategoryShare(context: common.Context | undefined, start: number,
     end: number): Promise<CategoryShare[]> {
     return await LedgerApi.shares(context, start, end);
+  }
+
+  /** 统计页：近 N 个月收支趋势，month 是末尾月份（YYYY-MM） */
+  static async queryTrend(context: common.Context | undefined, month: string,
+    months: number): Promise<TrendPoint[]> {
+    return await LedgerApi.trend(context, month, months);
   }
 
   static async addBill(context: common.Context | undefined, bill: BillDraft): Promise<number> {

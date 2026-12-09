@@ -2,7 +2,7 @@ import { http } from '@kit.NetworkKit';
 import { common } from '@kit.AbilityKit';
 import { AUTH_BASE_URL } from '../model/AuthModel';
 import { AuthStore } from './AuthApi';
-import { BillItem, CategoryItem, CategoryShare, MonthSummary } from '../model/LedgerModel';
+import { BillItem, CategoryItem, CategoryShare, MonthSummary, TrendPoint } from '../model/LedgerModel';
 
 interface Envelope<T> {
   ok: boolean;
@@ -42,6 +42,10 @@ interface AmountData {
 
 interface ImageData {
   image: string;
+}
+
+interface TrendData {
+  points: TrendPoint[];
 }
 
 /**
@@ -130,6 +134,15 @@ export class LedgerApi {
       `/api/ledger/share?start=${start}&end=${end}`, '');
     const parsed: Envelope<ShareListData> = JSON.parse(text) as Envelope<ShareListData>;
     return parsed.data.shares;
+  }
+
+  /** 近 N 个月收支趋势，末尾为 month 指定月 */
+  static async trend(context: common.Context | undefined, month: string,
+    months: number): Promise<TrendPoint[]> {
+    const text: string = await LedgerApi.send(context, http.RequestMethod.GET,
+      `/api/ledger/trend?month=${month}&months=${months}`, '');
+    const parsed: Envelope<TrendData> = JSON.parse(text) as Envelope<TrendData>;
+    return parsed.data.points;
   }
 
   static async categories(context: common.Context | undefined, type: number): Promise<CategoryItem[]> {

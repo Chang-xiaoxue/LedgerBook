@@ -41,6 +41,14 @@ export interface MonthSummary {
   balance: number;
 }
 
+/** 统计页趋势图的一个月 */
+export interface TrendPoint {
+  month: string;
+  label: string;
+  expense: number;
+  income: number;
+}
+
 /** 按日分组后的列表数据 */
 export interface DayGroup {
   key: string;

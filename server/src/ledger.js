@@ -103,6 +103,15 @@ function toInt(value) {
   return num;
 }
 
+/** 解析 YYYY-MM 为该月 1 日的本地时间，格式不对返回 null */
+function monthAnchor(text) {
+  const matched = /^(\d{4})-(\d{2})$/.exec(text);
+  if (!matched) {
+    return null;
+  }
+  return new Date(Number(matched[1]), Number(matched[2]) - 1, 1);
+}
+
 /** 账单照片以 data URL 形式提交，限制文本长度约 700KB（约 500KB 图片） */
 const IMAGE_MAX_LENGTH = 700 * 1024;
 
@@ -308,6 +317,42 @@ module.exports = function createLedgerRouter(db, authUser) {
       return { categoryId: row.cid, name: meta.name, icon: meta.icon, amount: row.total };
     });
     return ok(res, { shares: list });
+  });
+
+  /** 近 N 个月收支趋势，末尾是 month 指定月（不传则当前月），供统计页画趋势图 */
+  router.get('/trend', (req, res) => {
+    let months = toInt(req.query.months);
+    if (months === null) {
+      months = 6;
+    }
+    months = Math.max(1, Math.min(12, months));
+    const anchor = monthAnchor(String(req.query.month || ''));
+    const base = anchor === null ? new Date() : anchor;
+    const points = [];
+    for (let i = months - 1; i >= 0; i--) {
+      const first = new Date(base.getFullYear(), base.getMonth() - i, 1);
+      const start = first.getTime();
+      const end = new Date(first.getFullYear(), first.getMonth() + 1, 1).getTime();
+      const rows = db.prepare(
+        'SELECT type, SUM(amount) AS total FROM bills WHERE user_id = ? AND date >= ? AND date < ? GROUP BY type'
+      ).all(req.userId, start, end);
+      let expense = 0;
+      let income = 0;
+      for (let j = 0; j < rows.length; j++) {
+        if (rows[j].type === 0) {
+          expense = rows[j].total;
+        } else if (rows[j].type === 1) {
+          income = rows[j].total;
+        }
+      }
+      points.push({
+        month: `${first.getFullYear()}-${String(first.getMonth() + 1).padStart(2, '0')}`,
+        label: `${first.getMonth() + 1}月`,
+        expense: expense,
+        income: income
+      });
+    }
+    return ok(res, { points: points });
   });
 
   /** 分类列表：内置 + 自定义 */

@@ -4,6 +4,7 @@ import {
   BillItem,
   CategoryShare,
   MonthSummary,
+  TrendPoint,
   DateUtil,
   Money,
   TYPE_EXPENSE,
@@ -13,6 +14,7 @@ import {
   COLOR_SUB,
   COLOR_BG,
   COLOR_CARD,
+  COLOR_DANGER,
   COLOR_INCOME
 } from '../model/LedgerModel';
 import { LedgerDb } from '../db/LedgerDb';
@@ -28,6 +30,7 @@ const RING_SIZE: number = 180;
 const RING_RADIUS: number = 76;
 const RING_WIDTH: number = 20;
 const BAR_MAX_HEIGHT: number = 96;
+const TREND_MAX_HEIGHT: number = 100;
 
 @Entry
 @Component
@@ -36,6 +39,7 @@ struct Stats {
   @State summary: MonthSummary = { expense: 0, income: 0, balance: 0 };
   @State shares: CategoryShare[] = [];
   @State bars: BarItem[] = [];
+  @State trend: TrendPoint[] = [];
   @State loaded: boolean = false;
   /** Canvas 2D 绘制环形图，避免 Path 命令被组件自动缩放导致形状失真 */
   private canvasSettings: RenderingContextSettings = new RenderingContextSettings(true);
@@ -101,6 +105,14 @@ struct Stats {
       console.error(`[LedgerBook] queryBills(week) failed: ${(err as Error).message}`);
     }
     this.bars = this.buildWeekBars(weekBills);
+
+    // 趋势以当前查看的月份为末尾，往前取 6 个月
+    try {
+      this.trend = await LedgerDb.queryTrend(context, DateUtil.monthKey(start), 6);
+    } catch (err) {
+      console.error(`[LedgerBook] queryTrend failed: ${(err as Error).message}`);
+      this.trend = [];
+    }
     this.loaded = true;
     if (this.ringReady) {
       this.drawRing();
@@ -200,6 +212,66 @@ struct Stats {
       return 3;
     }
     return Math.max(8, amount / max * BAR_MAX_HEIGHT);
+  }
+
+  /** 趋势图两种柱子共用最大值，保证支出/收入可比 */
+  trendMax(): number {
+    let max: number = 0;
+    for (let i = 0; i < this.trend.length; i++) {
+      if (this.trend[i].expense > max) {
+        max = this.trend[i].expense;
+      }
+      if (this.trend[i].income > max) {
+        max = this.trend[i].income;
+      }
+    }
+    return max;
+  }
+
+  trendBarHeight(amount: number): number {
+    const max: number = this.trendMax();
+    if (amount <= 0 || max <= 0) {
+      return 3;
+    }
+    return Math.max(6, amount / max * TREND_MAX_HEIGHT);
+  }
+
+  /** 趋势末尾两个月的数值，income 为 true 取收入 */
+  lastValue(income: boolean): number {
+    if (this.trend.length === 0) {
+      return 0;
+    }
+    const point: TrendPoint = this.trend[this.trend.length - 1];
+    return income ? point.income : point.expense;
+  }
+
+  prevValue(income: boolean): number {
+    if (this.trend.length < 2) {
+      return 0;
+    }
+    const point: TrendPoint = this.trend[this.trend.length - 2];
+    return income ? point.income : point.expense;
+  }
+
+  /** 环比文案：上月为 0 时没有可比基准 */
+  momText(current: number, previous: number): string {
+    if (previous <= 0) {
+      return '—';
+    }
+    const change: number = (current - previous) / previous * 100;
+    return `${change >= 0 ? '+' : '-'}${Math.abs(change).toFixed(1)}%`;
+  }
+
+  /** higherIsGood：收入涨了是绿色，支出涨了是红色 */
+  momColor(current: number, previous: number, higherIsGood: boolean): string {
+    if (previous <= 0 || current === previous) {
+      return COLOR_SUB;
+    }
+    const up: boolean = current > previous;
+    if (higherIsGood) {
+      return up ? '#27AE60' : COLOR_DANGER;
+    }
+    return up ? COLOR_DANGER : '#27AE60';
   }
 
   percent(amount: number): string {
@@ -471,6 +543,94 @@ struct Stats {
     .borderRadius(16)
   }
 
+  @Builder
+  trendCard() {
+    Column({ space: 12 }) {
+      Row() {
+        Text('近 6 个月收支')
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(COLOR_TEXT)
+        Blank()
+        Row({ space: 4 }) {
+          Circle()
+            .width(6)
+            .height(6)
+            .fill(COLOR_PRIMARY)
+          Text('支出')
+            .fontSize(10)
+            .fontColor(COLOR_SUB)
+          Circle()
+            .width(6)
+            .height(6)
+            .fill(COLOR_INCOME)
+            .margin({ left: 8 })
+          Text('收入')
+            .fontSize(10)
+            .fontColor(COLOR_SUB)
+        }
+      }
+      .width('100%')
+
+      if (this.trend.length === 0) {
+        Text('暂无趋势数据')
+          .fontSize(12)
+          .fontColor(COLOR_SUB)
+          .width('100%')
+          .height(90)
+          .textAlign(TextAlign.Center)
+      } else {
+        Row() {
+          ForEach(this.trend, (point: TrendPoint) => {
+            Column() {
+              Row({ space: 3 }) {
+                Column() {
+                }
+                .width(10)
+                .height(this.trendBarHeight(point.expense))
+                .backgroundColor(COLOR_PRIMARY)
+                .borderRadius(5)
+                Column() {
+                }
+                .width(10)
+                .height(this.trendBarHeight(point.income))
+                .backgroundColor(COLOR_INCOME)
+                .borderRadius(5)
+              }
+              .height(TREND_MAX_HEIGHT)
+              .alignItems(VerticalAlign.Bottom)
+
+              Text(point.label)
+                .fontSize(9)
+                .fontColor(COLOR_SUB)
+                .margin({ top: 6 })
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Center)
+            .justifyContent(FlexAlign.End)
+          }, (point: TrendPoint) => `${point.month}-${point.expense}-${point.income}`)
+        }
+        .width('100%')
+        .height(TREND_MAX_HEIGHT + 24)
+        .alignItems(VerticalAlign.Bottom)
+
+        Row({ space: 14 }) {
+          Text(`支出环比 ${this.momText(this.lastValue(false), this.prevValue(false))}`)
+            .fontSize(11)
+            .fontColor(this.momColor(this.lastValue(false), this.prevValue(false), false))
+          Text(`收入环比 ${this.momText(this.lastValue(true), this.prevValue(true))}`)
+            .fontSize(11)
+            .fontColor(this.momColor(this.lastValue(true), this.prevValue(true), true))
+        }
+        .width('100%')
+      }
+    }
+    .width('100%')
+    .padding(16)
+    .backgroundColor(COLOR_CARD)
+    .borderRadius(16)
+  }
+
   build() {
     Column() {
       this.topBar()
@@ -485,6 +645,7 @@ struct Stats {
           .borderRadius(16)
 
           this.shareCard()
+          this.trendCard()
           this.weekCard()
         }
         .width('100%')
