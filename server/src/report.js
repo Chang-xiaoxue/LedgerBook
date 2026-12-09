@@ -109,7 +109,7 @@ function buildReport(db, userId, month, resolveCategory) {
     });
   }
 
-  const budgetRow = db.prepare('SELECT amount FROM budgets WHERE user_id = ? AND month = ?')
+  const budgetRow = db.prepare('SELECT amount FROM budgets WHERE user_id = ? AND month = ? AND category_id = 0')
     .get(userId, range.key);
   const budget = budgetRow ? budgetRow.amount : 0;
 

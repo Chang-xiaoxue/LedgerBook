@@ -76,10 +76,18 @@ export interface CategoryShare {
   amount: number;
 }
 
-/** 月度预算（categoryId 为 0 表示整月总预算） */
-export interface BudgetRow {
-  month: string;
+/** 单个分类的月度预算 */
+export interface BudgetItem {
+  categoryId: number;
+  name: string;
+  icon: string;
   amount: number;
+}
+
+/** 某月预算：amount 是整月总预算，items 是各分类预算 */
+export interface BudgetInfo {
+  amount: number;
+  items: BudgetItem[];
 }
 
 /** 分类行，带收支类型；id 小于 100 的是内置分类 */

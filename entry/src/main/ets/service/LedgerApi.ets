@@ -2,7 +2,7 @@ import { http } from '@kit.NetworkKit';
 import { common } from '@kit.AbilityKit';
 import { AUTH_BASE_URL } from '../model/AuthModel';
 import { AuthStore } from './AuthApi';
-import { BillItem, CategoryItem, CategoryShare, MonthSummary, TrendPoint } from '../model/LedgerModel';
+import { BillItem, BudgetInfo, BudgetItem, CategoryItem, CategoryShare, MonthSummary, TrendPoint } from '../model/LedgerModel';
 
 interface Envelope<T> {
   ok: boolean;
@@ -34,10 +34,6 @@ interface IdData {
 
 interface CountData {
   count: number;
-}
-
-interface AmountData {
-  amount: number;
 }
 
 interface ImageData {
@@ -177,15 +173,23 @@ export class LedgerApi {
     return parsed.data.count;
   }
 
-  static async budget(context: common.Context | undefined, month: string): Promise<number> {
+  static async budget(context: common.Context | undefined, month: string): Promise<BudgetInfo> {
     const text: string = await LedgerApi.send(context, http.RequestMethod.GET,
       `/api/ledger/budget?month=${month}`, '');
-    const parsed: Envelope<AmountData> = JSON.parse(text) as Envelope<AmountData>;
-    return parsed.data.amount;
+    const parsed: Envelope<BudgetInfo> = JSON.parse(text) as Envelope<BudgetInfo>;
+    return parsed.data;
   }
 
-  static async saveBudget(context: common.Context | undefined, month: string, amount: number): Promise<void> {
-    const body: string = JSON.stringify({ 'month': month, 'amount': amount });
-    await LedgerApi.send(context, http.RequestMethod.PUT, '/api/ledger/budget', body);
+  /** 保存预算：items 为 undefined 时只改整月总预算，不传分类部分 */
+  static async saveBudget(context: common.Context | undefined, month: string, amount: number,
+    items: BudgetItem[] | undefined): Promise<void> {
+    const body: Record<string, Object> = {
+      'month': month,
+      'amount': amount
+    };
+    if (items !== undefined) {
+      body['items'] = items;
+    }
+    await LedgerApi.send(context, http.RequestMethod.PUT, '/api/ledger/budget', JSON.stringify(body));
   }
 }

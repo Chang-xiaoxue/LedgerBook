@@ -4,6 +4,9 @@ import {
   BillItem,
   DayGroup,
   MonthSummary,
+  BudgetInfo,
+  BudgetItem,
+  CategoryShare,
   DateUtil,
   Money,
   TYPE_EXPENSE,
@@ -17,6 +20,16 @@ import {
 } from '../model/LedgerModel';
 import { LedgerDb } from '../db/LedgerDb';
 
+/** 首页的分类预算提醒行：用量达到 80% 才进入提醒列表 */
+interface BudgetAlert {
+  categoryId: number;
+  name: string;
+  icon: string;
+  budget: number;
+  spent: number;
+  percent: number;
+}
+
 @Entry
 @Component
 struct Index {
@@ -25,6 +38,7 @@ struct Index {
   @State groups: DayGroup[] = [];
   @State summary: MonthSummary = { expense: 0, income: 0, balance: 0 };
   @State budget: number = 0;
+  @State budgetAlerts: BudgetAlert[] = [];
   @State loaded: boolean = false;
 
   aboutToAppear(): void {
@@ -54,16 +68,59 @@ struct Index {
       this.summary = await LedgerDb.queryMonthSummary(context, start, end);
       this.groups = this.groupBills(bills);
       try {
-        this.budget = await LedgerDb.queryBudget(context, DateUtil.monthKey(start));
+        const info: BudgetInfo = await LedgerDb.queryBudget(context, DateUtil.monthKey(start));
+        this.budget = info.amount;
+        const shares: CategoryShare[] = await LedgerDb.queryCategoryShare(context, start, end);
+        this.budgetAlerts = this.buildAlerts(info.items, shares);
       } catch (err) {
         this.budget = 0;
+        this.budgetAlerts = [];
       }
       console.info(`[LedgerBook] home bills=${bills.length} groups=${this.groups.length} ` +
-        `expense=${this.summary.expense} budget=${this.budget}`);
+        `expense=${this.summary.expense} budget=${this.budget} alerts=${this.budgetAlerts.length}`);
     } catch (err) {
       promptAction.showToast({ message: `数据加载失败：${(err as Error).message}` });
     }
     this.loaded = true;
+  }
+
+  /** 分类预算与本月分类支出对比，用量达到 80% 的进入提醒列表 */
+  buildAlerts(items: BudgetItem[], shares: CategoryShare[]): BudgetAlert[] {
+    const alerts: BudgetAlert[] = [];
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].amount <= 0) {
+        continue;
+      }
+      let spent: number = 0;
+      for (let j = 0; j < shares.length; j++) {
+        if (shares[j].categoryId === items[i].categoryId) {
+          spent = shares[j].amount;
+        }
+      }
+      const percent: number = spent / items[i].amount * 100;
+      if (percent < 80) {
+        continue;
+      }
+      alerts.push({
+        categoryId: items[i].categoryId,
+        name: items[i].name,
+        icon: items[i].icon,
+        budget: items[i].amount,
+        spent: spent,
+        percent: percent
+      });
+    }
+    // 按使用比例从高到低排，超支最严重的排最前
+    for (let i = 1; i < alerts.length; i++) {
+      const current: BudgetAlert = alerts[i];
+      let j: number = i - 1;
+      while (j >= 0 && alerts[j].percent < current.percent) {
+        alerts[j + 1] = alerts[j];
+        j--;
+      }
+      alerts[j + 1] = current;
+    }
+    return alerts;
   }
 
   /** 按日分组，并算出每天的小计 */
@@ -354,6 +411,63 @@ struct Index {
   }
 
   @Builder
+  alertCard() {
+    Column({ space: 10 }) {
+      Row() {
+        Text('预算提醒')
+          .fontSize(13)
+          .fontColor(COLOR_TEXT)
+          .fontWeight(FontWeight.Medium)
+        Blank()
+        Text('分类预算')
+          .fontSize(11)
+          .fontColor(COLOR_SUB)
+      }
+      .width('100%')
+
+      ForEach(this.budgetAlerts, (alert: BudgetAlert) => {
+        Column({ space: 6 }) {
+          Row({ space: 6 }) {
+            Text(alert.icon)
+              .fontSize(15)
+            Text(alert.name)
+              .fontSize(13)
+              .fontColor(COLOR_TEXT)
+            Blank()
+            Text(alert.percent >= 100 ? `超支 ¥${Money.format(alert.spent - alert.budget)}` :
+              `已用 ${Math.round(alert.percent)}%`)
+              .fontSize(12)
+              .fontColor(alert.percent >= 100 ? COLOR_DANGER : COLOR_INCOME)
+          }
+          .width('100%')
+
+          Progress({ value: Math.min(100, alert.percent), total: 100, type: ProgressType.Linear })
+            .width('100%')
+            .height(6)
+            .color(alert.percent >= 100 ? COLOR_DANGER : COLOR_INCOME)
+            .backgroundColor('#EEF0F3')
+
+          Row() {
+            Text(`已用 ¥${Money.format(alert.spent)}`)
+              .fontSize(10)
+              .fontColor(COLOR_SUB)
+            Blank()
+            Text(`预算 ¥${Money.format(alert.budget)}`)
+              .fontSize(10)
+              .fontColor(COLOR_SUB)
+          }
+          .width('100%')
+        }
+        .width('100%')
+      }, (alert: BudgetAlert) => `${alert.categoryId}-${alert.spent}-${alert.budget}`)
+    }
+    .width('100%')
+    .padding(14)
+    .backgroundColor(COLOR_CARD)
+    .borderRadius(16)
+  }
+
+  @Builder
   dayHeader(group: DayGroup) {
     Row() {
       Text(group.dateLabel)
@@ -491,6 +605,9 @@ struct Index {
         Column({ space: 12 }) {
           this.summaryCard()
           this.budgetCard()
+          if (this.budgetAlerts.length > 0) {
+            this.alertCard()
+          }
           if (this.groups.length === 0) {
             this.emptyView()
           } else {

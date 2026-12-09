@@ -3,6 +3,8 @@ import {
   AccountItem,
   BillDraft,
   BillItem,
+  BudgetInfo,
+  BudgetItem,
   CategoryItem,
   CategoryShare,
   CUSTOM_CATEGORY_ID_BASE,
@@ -48,14 +50,15 @@ export class LedgerDb {
     return await LedgerApi.countBillsByCategory(context, categoryId);
   }
 
-  /** 查询某个月的预算金额，未设置返回 0 */
-  static async queryBudget(context: common.Context | undefined, month: string): Promise<number> {
+  /** 查询某个月的预算，包含整月总预算与分类预算 */
+  static async queryBudget(context: common.Context | undefined, month: string): Promise<BudgetInfo> {
     return await LedgerApi.budget(context, month);
   }
 
-  /** 保存月度预算；金额为 0 表示清除 */
-  static async saveBudget(context: common.Context | undefined, month: string, amount: number): Promise<void> {
-    await LedgerApi.saveBudget(context, month, amount);
+  /** 保存月度预算；amount 为 0 表示清除总预算，items 传入时整体替换分类预算 */
+  static async saveBudget(context: common.Context | undefined, month: string, amount: number,
+    items: BudgetItem[] | undefined): Promise<void> {
+    await LedgerApi.saveBudget(context, month, amount, items);
   }
 
   static async queryCategories(context: common.Context | undefined, type: number): Promise<CategoryItem[]> {

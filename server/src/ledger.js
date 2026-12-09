@@ -57,8 +57,9 @@ const SQL_TABLES = [
     'id INTEGER PRIMARY KEY AUTOINCREMENT, ' +
     'user_id INTEGER NOT NULL, ' +
     'month TEXT NOT NULL, ' +
+    'category_id INTEGER NOT NULL DEFAULT 0, ' +
     'amount REAL NOT NULL, ' +
-    'UNIQUE (user_id, month))'
+    'UNIQUE (user_id, month, category_id))'
 ];
 
 function initTables(db) {
@@ -76,6 +77,28 @@ function initTables(db) {
   if (!hasImage) {
     db.exec('ALTER TABLE bills ADD COLUMN image TEXT NOT NULL DEFAULT \'\'');
     console.log('[ledger] bills 表已补充 image 列');
+  }
+  // 老库升级：budgets 早期只有整月总预算，缺 category_id 时重建表并迁移老数据
+  const budgetColumns = db.prepare('PRAGMA table_info(budgets)').all();
+  let hasCategoryId = false;
+  for (let i = 0; i < budgetColumns.length; i++) {
+    if (budgetColumns[i].name === 'category_id') {
+      hasCategoryId = true;
+    }
+  }
+  if (!hasCategoryId) {
+    db.exec('ALTER TABLE budgets RENAME TO budgets_old');
+    db.exec('CREATE TABLE budgets (' +
+      'id INTEGER PRIMARY KEY AUTOINCREMENT, ' +
+      'user_id INTEGER NOT NULL, ' +
+      'month TEXT NOT NULL, ' +
+      'category_id INTEGER NOT NULL DEFAULT 0, ' +
+      'amount REAL NOT NULL, ' +
+      'UNIQUE (user_id, month, category_id))');
+    db.exec('INSERT INTO budgets (user_id, month, category_id, amount) ' +
+      'SELECT user_id, month, 0, amount FROM budgets_old');
+    db.exec('DROP TABLE budgets_old');
+    console.log('[ledger] budgets 表已升级为分类预算');
   }
 }
 
@@ -436,28 +459,63 @@ module.exports = function createLedgerRouter(db, authUser) {
     return ok(res, { count: row.c });
   });
 
-  /** 查询月度预算 */
+  /** 查询月度预算：amount 为整月总预算，items 为各分类预算 */
   router.get('/budget', (req, res) => {
     const month = String(req.query.month || '');
     if (month.length === 0) {
       return fail(res, 400, '月份不能为空');
     }
-    const row = db.prepare('SELECT amount FROM budgets WHERE user_id = ? AND month = ?')
-      .get(req.userId, month);
-    return ok(res, { amount: row ? row.amount : 0 });
+    const rows = db.prepare('SELECT category_id, amount FROM budgets WHERE user_id = ? AND month = ?')
+      .all(req.userId, month);
+    let amount = 0;
+    const items = [];
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i].category_id === 0) {
+        amount = rows[i].amount;
+        continue;
+      }
+      const meta = categoryMeta(db, req.userId, rows[i].category_id);
+      items.push({
+        categoryId: rows[i].category_id,
+        name: meta.name,
+        icon: meta.icon,
+        amount: rows[i].amount
+      });
+    }
+    return ok(res, { amount: amount, items: items });
   });
 
-  /** 保存月度预算，金额 0 表示清除 */
+  /**
+   * 保存月度预算：amount 是整月总预算（0 表示清除），
+   * items 传了才整体替换分类预算，每一项金额为 0 表示清除该分类。
+   */
   router.put('/budget', (req, res) => {
     const month = String(req.body.month || '');
     const amount = Number(req.body.amount);
+    const items = Array.isArray(req.body.items) ? req.body.items : null;
     if (month.length === 0 || !Number.isFinite(amount) || amount < 0) {
       return fail(res, 400, '预算参数不合法');
     }
-    db.prepare('DELETE FROM budgets WHERE user_id = ? AND month = ?').run(req.userId, month);
+    db.prepare('DELETE FROM budgets WHERE user_id = ? AND month = ? AND category_id = 0')
+      .run(req.userId, month);
     if (amount > 0) {
-      db.prepare('INSERT INTO budgets (user_id, month, amount) VALUES (?, ?, ?)')
+      db.prepare('INSERT INTO budgets (user_id, month, category_id, amount) VALUES (?, ?, 0, ?)')
         .run(req.userId, month, Math.round(amount * 100) / 100);
+    }
+    if (items !== null) {
+      db.prepare('DELETE FROM budgets WHERE user_id = ? AND month = ? AND category_id > 0')
+        .run(req.userId, month);
+      const insert = db.prepare(
+        'INSERT INTO budgets (user_id, month, category_id, amount) VALUES (?, ?, ?, ?)'
+      );
+      for (let i = 0; i < items.length; i++) {
+        const categoryId = toInt(items[i].categoryId);
+        const itemAmount = Number(items[i].amount);
+        if (categoryId === null || categoryId <= 0 || !Number.isFinite(itemAmount) || itemAmount <= 0) {
+          continue;
+        }
+        insert.run(req.userId, month, categoryId, Math.round(itemAmount * 100) / 100);
+      }
     }
     return ok(res, { saved: true });
   });

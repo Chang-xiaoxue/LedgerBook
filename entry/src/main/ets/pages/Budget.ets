@@ -1,7 +1,11 @@
 import { common } from '@kit.AbilityKit';
 import { promptAction, router } from '@kit.ArkUI';
 import {
+  BudgetInfo,
+  BudgetItem,
+  CategoryItem,
   DateUtil,
+  TYPE_EXPENSE,
   COLOR_PRIMARY,
   COLOR_TEXT,
   COLOR_SUB,
@@ -18,6 +22,14 @@ interface BudgetParams {
   label?: string;
 }
 
+/** 分类预算编辑行 */
+interface CategoryBudgetRow {
+  id: number;
+  name: string;
+  icon: string;
+  amountText: string;
+}
+
 const QUICK_BUDGETS: number[] = [500, 1000, 2000, 3000, 5000];
 
 @Entry
@@ -26,10 +38,13 @@ struct Budget {
   @State monthKey: string = '';
   @State monthLabel: string = '';
   @State amountText: string = '';
+  @State rows: CategoryBudgetRow[] = [];
   @State submitting: boolean = false;
+  @State loading: boolean = true;
 
   aboutToAppear(): void {
     this.readParams();
+    this.loadData();
   }
 
   readParams(): void {
@@ -46,7 +61,9 @@ struct Budget {
     }
     this.monthKey = params.month;
     this.monthLabel = params.label === undefined ? params.month : params.label;
-    this.amountText = params.amount === undefined || params.amount <= 0 ? '' : params.amount.toFixed(0);
+    if (params.amount !== undefined && params.amount > 0) {
+      this.amountText = this.trimAmount(params.amount);
+    }
   }
 
   obtainContext(): common.UIAbilityContext | undefined {
@@ -57,18 +74,69 @@ struct Budget {
     }
   }
 
-  async saveBudget(clear: boolean): Promise<void> {
-    const amount: number = clear ? 0 : Number(this.amountText);
-    if (!clear && (isNaN(amount) || amount <= 0)) {
-      promptAction.showToast({ message: '请输入大于 0 的金额' });
-      return;
+  /** 12.50 → 12.5，1000 → 1000 */
+  trimAmount(value: number): string {
+    return `${Math.round(value * 100) / 100}`;
+  }
+
+  /** 读取该月总预算与各分类预算，并列出全部支出分类供编辑 */
+  async loadData(): Promise<void> {
+    const context = this.obtainContext();
+    try {
+      const info: BudgetInfo = await LedgerDb.queryBudget(context, this.monthKey);
+      this.amountText = info.amount > 0 ? this.trimAmount(info.amount) : '';
+      const categories: CategoryItem[] = await LedgerDb.queryCategories(context, TYPE_EXPENSE);
+      const rows: CategoryBudgetRow[] = [];
+      for (let i = 0; i < categories.length; i++) {
+        const category: CategoryItem = categories[i];
+        let text: string = '';
+        for (let j = 0; j < info.items.length; j++) {
+          if (info.items[j].categoryId === category.id) {
+            text = this.trimAmount(info.items[j].amount);
+          }
+        }
+        rows.push({ id: category.id, name: category.name, icon: category.icon, amountText: text });
+      }
+      this.rows = rows;
+    } catch (err) {
+      promptAction.showToast({ message: '预算加载失败，请重试' });
+    }
+    this.loading = false;
+  }
+
+  async saveBudget(clearTotal: boolean): Promise<void> {
+    const totalText: string = clearTotal ? '' : this.amountText.trim();
+    let amount: number = 0;
+    if (totalText.length > 0) {
+      amount = Number(totalText);
+      if (isNaN(amount) || amount <= 0) {
+        promptAction.showToast({ message: '请输入大于 0 的整月预算' });
+        return;
+      }
+    }
+    // 分类预算整体替换：留空或 0 表示该分类不限额
+    const items: BudgetItem[] = [];
+    for (let i = 0; i < this.rows.length; i++) {
+      const row: CategoryBudgetRow = this.rows[i];
+      const text: string = row.amountText.trim();
+      if (text.length === 0) {
+        continue;
+      }
+      const value: number = Number(text);
+      if (isNaN(value) || value < 0) {
+        promptAction.showToast({ message: `「${row.name}」预算金额不正确` });
+        return;
+      }
+      if (value > 0) {
+        items.push({ categoryId: row.id, name: row.name, icon: row.icon, amount: value });
+      }
     }
     this.submitting = true;
     try {
       const context = this.obtainContext();
-      await LedgerDb.saveBudget(context, this.monthKey, amount);
-      console.info(`[LedgerBook] budget saved month=${this.monthKey} amount=${amount}`);
-      promptAction.showToast({ message: clear ? '预算已清除' : '预算已保存' });
+      await LedgerDb.saveBudget(context, this.monthKey, amount, items);
+      console.info(`[LedgerBook] budget saved month=${this.monthKey} amount=${amount} items=${items.length}`);
+      promptAction.showToast({ message: clearTotal ? '总预算已清除' : '预算已保存' });
       router.back();
     } catch (err) {
       console.error(`[LedgerBook] budget save failed: ${(err as Error).message}`);
@@ -180,20 +248,92 @@ struct Budget {
     .borderRadius(16)
   }
 
+  @Builder
+  categoryCard() {
+    Column() {
+      Row() {
+        Text('分类预算')
+          .fontSize(13)
+          .fontColor(COLOR_TEXT)
+          .fontWeight(FontWeight.Medium)
+        Blank()
+        Text('留空表示不限额')
+          .fontSize(10)
+          .fontColor(COLOR_SUB)
+      }
+      .width('100%')
+      .padding({ bottom: 4 })
+
+      ForEach(this.rows, (row: CategoryBudgetRow) => {
+        Row({ space: 10 }) {
+          Text(row.icon)
+            .fontSize(16)
+            .width(32)
+            .height(32)
+            .textAlign(TextAlign.Center)
+            .backgroundColor('#F2F4F8')
+            .borderRadius(16)
+          Text(row.name)
+            .fontSize(14)
+            .fontColor(COLOR_TEXT)
+            .layoutWeight(1)
+          Text('¥')
+            .fontSize(13)
+            .fontColor(COLOR_SUB)
+          TextInput({ text: row.amountText, placeholder: '不限额' })
+            .type(InputType.NUMBER_DECIMAL)
+            .fontSize(14)
+            .fontColor(COLOR_TEXT)
+            .placeholderColor('#C4C9D2')
+            .backgroundColor('#00000000')
+            .textAlign(TextAlign.End)
+            .width(96)
+            .height(36)
+            .focusOnTouch(true)
+            .enableKeyboardOnFocus(true)
+            .onChange((value: string) => {
+              row.amountText = value;
+            })
+        }
+        .width('100%')
+        .height(48)
+        .alignItems(VerticalAlign.Center)
+      }, (row: CategoryBudgetRow) => `${row.id}`)
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 14, bottom: 6 })
+    .backgroundColor(COLOR_CARD)
+    .borderRadius(16)
+  }
+
   build() {
     Column() {
       this.topBar()
-      Column({ space: 12 }) {
-        this.amountCard()
-        Text('预算按月保存，首页会用进度条显示本月已用额度；超出预算时进度条变红。')
-          .fontSize(12)
-          .fontColor(COLOR_SUB)
-          .lineHeight(18)
-          .width('100%')
+      Scroll() {
+        Column({ space: 12 }) {
+          this.amountCard()
+          if (this.loading) {
+            Text('加载中…')
+              .fontSize(12)
+              .fontColor(COLOR_SUB)
+              .width('100%')
+              .textAlign(TextAlign.Center)
+              .padding(12)
+          } else {
+            this.categoryCard()
+          }
+          Text('预算按月保存；分类用量超过 80% 时首页会提醒，超出后标红显示超支金额。')
+            .fontSize(12)
+            .fontColor(COLOR_SUB)
+            .lineHeight(18)
+            .width('100%')
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 4, bottom: 16 })
       }
-      .width('100%')
       .layoutWeight(1)
-      .padding({ left: 16, right: 16, top: 4 })
+      .width('100%')
+      .scrollBar(BarState.Off)
     }
     .width('100%')
     .height('100%')
