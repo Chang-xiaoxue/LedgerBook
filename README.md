@@ -92,7 +92,7 @@
 ```
 LedgerBook/
 ├── AppScope/                       # 应用级配置
-├── docs/screenshots/               # README 截图
+├── docs/                           # 项目报告、架构图与界面截图
 ├── entry/                          # 主模块
 │   └── src/main/ets/
 │       ├── pages/                  # Login / Register / ResetPassword / Index / AddBill
@@ -109,6 +109,7 @@ LedgerBook/
     │   ├── report.js               # 月报构建、发送与调度
     │   ├── password.js             # scrypt 加盐哈希、强度分级
     │   └── mailer.js               # 邮件发送
+    ├── test/                       # node:test 自动化测试（18 个用例）
     ├── .env.example                # 环境变量模板
     └── package.json
 ```
@@ -207,6 +208,17 @@ npm start
 | 模拟器 | `http://10.0.2.2:3000`（`10.0.2.2` 是宿主机别名，固定不变） |
 | 真机 | `http://电脑局域网IP:3000`，手机与电脑需在同一 Wi-Fi |
 
+## 测试
+
+后端使用 Node.js 内置 test runner，共 18 个用例，覆盖预算读写与旧表迁移、汇总/占比/趋势、跨用户隔离、分类保护、账单照片、密码强度与哈希、月报汇总与渲染。
+
+```bash
+cd server
+npm test
+```
+
+测试基于 node:sqlite 内存数据库，启动临时 Express 服务后以 fetch 发起请求，不会读写 `server/data/` 中的正式数据。
+
 ## 设计要点
 
 1. **鉴权与数据隔离**：`/api/ledger` 下所有路由先经过鉴权中间件，从 token 解析出 `user_id` 挂到请求上；后续每条 SQL 都带 `user_id` 条件，杜绝跨账号读改。
@@ -222,7 +234,7 @@ npm start
 
 - 后端目前运行在本机，走 HTTP 明文，App 端 token 明文存在 preferences；面向课程演示环境，真实上线需要 HTTPS、密钥库加密与独立部署。
 - 账单数据不做本地缓存，断网时无法浏览历史记录。
-- 尚无自动化测试；计划补后端 `node:test` 接口用例（预算、汇总、跨用户隔离）与 Hypium 前端工具函数用例。
+- 后端已有 18 个自动化用例；前端尚未接入 Hypium 测试。
 - 单机 SQLite，不支持多实例并发写入。
 - 验证码仅按邮箱限频，未做 IP 级限流；已在模拟器与少量真机验证，未覆盖多机型适配矩阵。
 
