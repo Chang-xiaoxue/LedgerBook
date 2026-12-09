@@ -4,8 +4,8 @@
 
 <p>
   <img src="docs/screenshots/图5-5-首页.jpeg" width="230" alt="首页：收支汇总、预算提醒、按日账单" />
-  <img src="docs/screenshots/图5-9-支出构成.jpeg" width="230" alt="统计：支出构成环形图、6 个月趋势、环比" />
-  <img src="docs/screenshots/图5-11-预算设置.jpeg" width="230" alt="预算：整月总预算与分类预算" />
+  <img src="docs/screenshots/图5-10-支出构成.jpeg" width="230" alt="统计：支出构成环形图、6 个月趋势、环比" />
+  <img src="docs/screenshots/图5-12-预算设置.jpeg" width="230" alt="预算：整月总预算与分类预算" />
 </p>
 
 > 截图来自模拟器，测试账号在 2026-12 的示例数据：支出 ¥204.50、收入 ¥1000.00，分类预算 餐饮 50 / 购物 100 / 医疗 10。
