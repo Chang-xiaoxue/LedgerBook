@@ -3,9 +3,9 @@
 基于 HarmonyOS NEXT（ArkTS / ArkUI）的个人记账应用，配套 Node.js 后端负责账号、账本数据与邮件报告。App 端只负责交互与渲染，账单、分类、预算全部保存在服务端 SQLite，按登录账号隔离。
 
 <p>
-  <img src="docs/screenshots/首页.jpeg" width="230" alt="首页：收支汇总、预算提醒、按日账单" />
-  <img src="docs/screenshots/支出构成.jpeg" width="230" alt="统计：支出构成环形图、6 个月趋势、环比" />
-  <img src="docs/screenshots/预算设置.jpeg" width="230" alt="预算：整月总预算与分类预算" />
+  <img src="docs/screenshots/图5-1-首页.jpeg" width="230" alt="首页：收支汇总、预算提醒、按日账单" />
+  <img src="docs/screenshots/图5-5-支出构成.jpeg" width="230" alt="统计：支出构成环形图、6 个月趋势、环比" />
+  <img src="docs/screenshots/图5-7-预算设置.jpeg" width="230" alt="预算：整月总预算与分类预算" />
 </p>
 
 > 截图来自模拟器，测试账号在 2026-12 的示例数据：支出 ¥204.50、收入 ¥1000.00，分类预算 餐饮 50 / 购物 100 / 医疗 10。
