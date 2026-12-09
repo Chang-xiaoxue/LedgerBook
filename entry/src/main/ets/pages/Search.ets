@@ -26,6 +26,7 @@ struct SearchPage {
   @State keyword: string = '';
   @State typeFilter: number = TYPE_ALL;
   @State categoryId: number = -1;
+  @State exactText: string = '';
   @State minText: string = '';
   @State maxText: string = '';
   @State allBills: BillItem[] = [];
@@ -91,6 +92,7 @@ struct SearchPage {
   results(): BillItem[] {
     const list: BillItem[] = [];
     const keyword: string = this.keyword.trim();
+    const exact: number = this.exactText.length > 0 ? Number(this.exactText) : -1;
     const min: number = this.minText.length > 0 ? Number(this.minText) : -1;
     const max: number = this.maxText.length > 0 ? Number(this.maxText) : -1;
     for (let i = 0; i < this.allBills.length; i++) {
@@ -106,11 +108,18 @@ struct SearchPage {
           bill.accountName.includes(keyword))) {
         continue;
       }
-      if (!isNaN(min) && min >= 0 && bill.amount < min) {
-        continue;
-      }
-      if (!isNaN(max) && max >= 0 && bill.amount > max) {
-        continue;
+      if (!isNaN(exact) && exact >= 0) {
+        // 填了精确金额时只保留金额相同的记录，区间条件不再参与
+        if (Math.abs(bill.amount - exact) > 0.005) {
+          continue;
+        }
+      } else {
+        if (!isNaN(min) && min >= 0 && bill.amount < min) {
+          continue;
+        }
+        if (!isNaN(max) && max >= 0 && bill.amount > max) {
+          continue;
+        }
       }
       list.push(bill);
       if (list.length >= 200) {
@@ -132,6 +141,7 @@ struct SearchPage {
     this.keyword = '';
     this.typeFilter = TYPE_ALL;
     this.categoryId = -1;
+    this.exactText = '';
     this.minText = '';
     this.maxText = '';
   }
@@ -202,6 +212,25 @@ struct SearchPage {
         this.typeChip('收入', TYPE_INCOME)
       }
       .width('100%')
+
+      Row({ space: 8 }) {
+        Text('¥')
+          .fontSize(14)
+          .fontColor(COLOR_SUB)
+        TextInput({ text: this.exactText, placeholder: '输入金额，精确匹配' })
+          .type(InputType.NUMBER_DECIMAL)
+          .fontSize(13)
+          .backgroundColor('#F2F4F8')
+          .borderRadius(10)
+          .height(40)
+          .layoutWeight(1)
+          .padding({ left: 10, right: 10 })
+          .onChange((value: string) => {
+            this.exactText = value;
+          })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
 
       Row({ space: 8 }) {
         TextInput({ text: this.minText, placeholder: '最低金额' })
