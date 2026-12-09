@@ -4,7 +4,7 @@ import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { image } from '@kit.ImageKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { buffer as BufferUtil } from '@kit.ArkTS';
-import { ProfileApi, UserProfile } from '../service/ProfileApi';
+import { ProfileApi, UserProfile, ReportResult } from '../service/ProfileApi';
 import { AuthStore } from '../service/AuthApi';
 import {
   COLOR_PRIMARY,
@@ -26,6 +26,7 @@ struct ProfilePage {
   @State accountEmail: string = '';
   @State loaded: boolean = false;
   @State saving: boolean = false;
+  @State reporting: boolean = false;
 
   aboutToAppear(): void {
     this.loadProfile();
@@ -143,6 +144,37 @@ struct ProfilePage {
       promptAction.showToast({ message: (err as Error).message });
     }
     this.saving = false;
+  }
+
+  /** 上一个自然月的 YYYY-MM */
+  lastMonthKey(): string {
+    const now: Date = new Date();
+    let year: number = now.getFullYear();
+    let index: number = now.getMonth() - 1;
+    if (index < 0) {
+      index = 11;
+      year -= 1;
+    }
+    const mon: number = index + 1;
+    return `${year}-${this.pad2(mon)}`;
+  }
+
+  /** 请服务端把上月收支报告发到注册邮箱 */
+  async sendReport(): Promise<void> {
+    if (this.reporting) {
+      return;
+    }
+    this.reporting = true;
+    try {
+      const month: string = this.lastMonthKey();
+      const result: ReportResult = await ProfileApi.sendReport(this.obtainContext(), month);
+      const tip: string = result.delivered ?
+        `${result.label}报告已发送，请查收邮箱` : `${result.label}报告已生成（邮件未投递）`;
+      promptAction.showToast({ message: tip });
+    } catch (err) {
+      promptAction.showToast({ message: (err as Error).message });
+    }
+    this.reporting = false;
   }
 
   async logout(): Promise<void> {
@@ -364,6 +396,18 @@ struct ProfilePage {
             .enabled(!this.saving)
             .onClick(() => {
               this.save();
+            })
+
+          Button(this.reporting ? '发送中…' : '发送上月收支报告')
+            .width('100%')
+            .height(44)
+            .fontSize(15)
+            .fontColor(COLOR_PRIMARY)
+            .backgroundColor(COLOR_CARD)
+            .borderRadius(22)
+            .enabled(!this.reporting)
+            .onClick(() => {
+              this.sendReport();
             })
 
           Button('退出登录')

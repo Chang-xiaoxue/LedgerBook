@@ -1,4 +1,5 @@
 const express = require('express');
+const { sendMonthlyReport, lastMonthKey, monthRange } = require('./report');
 
 /**
  * 账本数据全部落在服务端 SQLite，按用户隔离。
@@ -351,5 +352,33 @@ module.exports = function createLedgerRouter(db, authUser) {
     return ok(res, { saved: true });
   });
 
+  /** 手动触发月度报告：不传 month 时默认上一个自然月 */
+  router.post('/report/send', async (req, res) => {
+    let month = String(req.body.month || '').trim();
+    if (month.length === 0) {
+      month = lastMonthKey(new Date());
+    }
+    if (monthRange(month) === null) {
+      return fail(res, 400, '月份格式不正确，应为 YYYY-MM');
+    }
+    const user = db.prepare('SELECT id, email, nickname FROM users WHERE id = ?').get(req.userId);
+    if (!user) {
+      return fail(res, 404, '用户不存在');
+    }
+    try {
+      const result = await sendMonthlyReport(db, user, month, categoryMeta);
+      if (!result.sent) {
+        return fail(res, 400, result.reason || '该月没有可发送的数据');
+      }
+      return ok(res, result);
+    } catch (err) {
+      console.error(`[report] 手动发送失败 user=${user.email} ${err.message}`);
+      return fail(res, 500, '报告发送失败，请检查服务端 SMTP 配置');
+    }
+  });
+
   return router;
 };
+
+// 报告模块需要复用分类名称解析
+module.exports.categoryMeta = categoryMeta;

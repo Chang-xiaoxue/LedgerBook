@@ -25,6 +25,22 @@ interface ProfileEnvelope {
   data: UserProfile;
 }
 
+/** 月度报告发送结果 */
+export interface ReportResult {
+  month: string;
+  label: string;
+  sent: boolean;
+  delivered: boolean;
+  expense?: number;
+  income?: number;
+  count?: number;
+}
+
+interface ReportEnvelope {
+  ok: boolean;
+  data: ReportResult;
+}
+
 /** 个人资料读写：数据存在服务端 users 表，token 从本地登录态取出 */
 export class ProfileApi {
   private static async send(context: common.Context | undefined, method: http.RequestMethod,
@@ -82,5 +98,14 @@ export class ProfileApi {
       'birthday': birthday
     });
     await ProfileApi.send(context, http.RequestMethod.PUT, '/api/auth/profile', body);
+  }
+
+  /** 请求服务端把指定月份的收支报告发送到注册邮箱 */
+  static async sendReport(context: common.Context | undefined, month: string): Promise<ReportResult> {
+    const body: string = JSON.stringify({ 'month': month });
+    const text: string =
+      await ProfileApi.send(context, http.RequestMethod.POST, '/api/ledger/report/send', body);
+    const parsed: ReportEnvelope = JSON.parse(text) as ReportEnvelope;
+    return parsed.data;
   }
 }

@@ -41,4 +41,20 @@ async function sendVerifyCode(email, code) {
   return { delivered: true };
 }
 
-module.exports = { sendVerifyCode };
+/** 发送任意 HTML 邮件（月度报告等）；未配置 SMTP 时只打印日志 */
+async function sendMail(to, subject, html) {
+  const client = getTransporter();
+  if (client === null) {
+    console.log(`[dev] 未发送邮件（SMTP 未配置）subject=${subject} to=${to}`);
+    return { delivered: false };
+  }
+  await client.sendMail({
+    from: `"记账本" <${process.env.SMTP_USER}>`,
+    to: to,
+    subject: subject,
+    html: html
+  });
+  return { delivered: true };
+}
+
+module.exports = { sendVerifyCode, sendMail };

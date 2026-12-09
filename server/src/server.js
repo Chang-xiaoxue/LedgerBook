@@ -5,6 +5,7 @@ const db = require('./db');
 const { hashPassword, verifyPassword, passwordStrength } = require('./password');
 const { sendVerifyCode } = require('./mailer');
 const createLedgerRouter = require('./ledger');
+const { startScheduler } = require('./report');
 
 dotenv.config();
 
@@ -280,4 +281,5 @@ app.get('/api/health', (req, res) => {
 const port = Number(process.env.PORT || 3000);
 app.listen(port, '0.0.0.0', () => {
   console.log(`[auth] 服务已启动 http://0.0.0.0:${port}`);
+  startScheduler(db, createLedgerRouter.categoryMeta);
 });
